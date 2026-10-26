@@ -1471,35 +1471,77 @@ def load_data():
 # OBSERVATION DATA
 # =========================================================
 def prepare_observations(jsap, compliance):
-    desc_col = observation_col(jsap)
-    source = jsap.copy() if desc_col else compliance.copy()
-
-    if not desc_col:
-        desc_col = observation_col(source)
-
+    """Prepare observations and resolve report text from either worksheet."""
     columns = [
         "Observation", "Pillar", "Severity",
         "Department", "Compliance", "Compliance Report",
     ]
 
-    if not desc_col:
+    # Use the worksheet that contains the observation descriptions as the
+    # main observation source.
+    jsap_desc_col = observation_col(jsap)
+    compliance_desc_col = observation_col(compliance)
+
+    if jsap_desc_col:
+        source = jsap.copy()
+        desc_col = jsap_desc_col
+    elif compliance_desc_col:
+        source = compliance.copy()
+        desc_col = compliance_desc_col
+    else:
         return pd.DataFrame(columns=columns)
+
+    # Locate report text by observation description in BOTH worksheets.
+    # This supports the case where observations and report text are stored
+    # on different tabs in the same Google spreadsheet.
+    report_aliases = [
+        "Compliance Report",
+        "Compliance Report Link",
+        "Compliance Report URL",
+        "Compliance Report Text",
+        "Compliance Report Details",
+        "Compliance Remarks",
+        "Compliance Document Link",
+        "Compliance Document URL",
+        "Compliance Evidence Link",
+        "Compliance Evidence",
+        "Compliance Proof",
+        "Closure Evidence Link",
+        "Closure Report Link",
+        "Supporting Document Link",
+        "Evidence Link",
+        "Document URL",
+        "Document Link",
+        "Report Details",
+        "Report Description",
+    ]
+
+    report_lookup = {}
+    for report_df in (jsap, compliance):
+        report_desc_col = observation_col(report_df)
+        report_text_col = find_col(report_df, report_aliases)
+
+        if report_desc_col is None or report_text_col is None:
+            continue
+
+        for _, report_row in report_df.iterrows():
+            report_observation = txt(report_row.get(report_desc_col))
+            report_text_value = txt(report_row.get(report_text_col))
+            if report_observation and report_text_value:
+                report_lookup[norm(report_observation)] = report_text_value
 
     pillar_col = find_col(
         source,
         ["Pillar", "Observation Pillar", "PSM Pillar", "Audit Category"],
     )
-
     severity_col = find_col(
         source,
         ["Severity", "Risk Level", "Observation Severity", "Priority"],
     )
-
     department_col = find_col(
         source,
         ["Department", "Department Name", "Unit", "Plant", "Area"],
     )
-
     status_col = find_col(
         source,
         [
@@ -1508,46 +1550,38 @@ def prepare_observations(jsap, compliance):
             "Is Closed", "Closed", "Status",
         ],
     )
-
-    report_col = find_col(
-        source,
-        [
-            "Compliance Report", "Compliance Report Link",
-            "Compliance Report URL", "Compliance Document Link",
-            "Compliance Document URL", "Compliance Evidence Link",
-            "Compliance Evidence", "Compliance Proof",
-            "Closure Evidence Link", "Closure Report Link",
-            "Supporting Document Link", "Evidence Link",
-            "Document URL", "Document Link",
-        ],
-    )
+    report_col = find_col(source, report_aliases)
 
     records = []
-
     for _, row in source.iterrows():
         description = txt(row.get(desc_col))
-
         if not description:
             continue
+
+        # Prefer the report text in the same row. If empty, look for a
+        # matching observation in the other worksheet.
+        report_text = (
+            txt(row.get(report_col)) if report_col is not None else ""
+        )
+        if not report_text:
+            report_text = report_lookup.get(norm(description), "")
 
         records.append({
             "Observation": description,
             "Pillar": pillar_value(
-                row.get(pillar_col) if pillar_col else "Process Safety"
+                row.get(pillar_col) if pillar_col is not None else "Process Safety"
             ),
             "Severity": severity_value(
-                row.get(severity_col) if severity_col else "Medium"
+                row.get(severity_col) if severity_col is not None else "Medium"
             ),
             "Department": (
                 txt(row.get(department_col), "All")
-                if department_col else "All"
+                if department_col is not None else "All"
             ),
             "Compliance": status_value(
-                row.get(status_col) if status_col else False
+                row.get(status_col) if status_col is not None else False
             ),
-            "Compliance Report": (
-                txt(row.get(report_col)) if report_col else ""
-            ),
+            "Compliance Report": report_text,
         })
 
     return (
@@ -2306,11 +2340,18 @@ def make_report_table(reports):
                 'target="_blank" rel="noopener noreferrer">'
                 'View Report</a>'
             )
-        else:
-            action = (
-                '<span class="report-unavailable">'
-                'No Report Attached</span>'
-            )
+            report_text = txt(row.get("Compliance Report", ""))
+
+            if report_text:
+                report = (
+                    '<div style="text-align:left; '
+                    'white-space:pre-wrap; overflow-wrap:anywhere; '
+                    'font-size:11px; color:#8292BD;">'
+                    f'{escape(report_text)}'
+                    '</div>'
+                )
+            else:
+                report = ""
 
         rows.append(f"<tr><td>{date}</td><td>{action}</td></tr>")
 
@@ -2458,28 +2499,22 @@ def make_observation_table(data):
         severity = severity_value(row["Severity"])
         status = status_value(row["Compliance"])
 
-        pillar_class = (
-            "pillar-moc" if pillar == "MOC" else "pillar-psm"
-        )
-
+        pillar_class = "pillar-moc" if pillar == "MOC" else "pillar-psm"
         severity_class = {
             "High": "severity-high",
             "Medium": "severity-medium",
             "Low": "severity-low",
         }[severity]
+        status_class = "status-closed" if status == "Closed" else "status-open"
 
-        status_class = (
-            "status-closed" if status == "Closed" else "status-open"
-        )
-
-        link = url_value(row["Compliance Report"])
-
-        if link:
+        # Display the actual report text from Google Sheets.
+        report_text = txt(row.get("Compliance Report", ""))
+        if report_text:
             report = (
-                f'<a class="small-link" '
-                f'href="{escape(link, quote=True)}" '
-                'target="_blank" rel="noopener noreferrer">'
-                'View Report</a>'
+                '<div style="text-align:left; white-space:pre-wrap; '
+                'overflow-wrap:anywhere; font-size:11px; color:#8292BD;">'
+                f'{escape(report_text)}'
+                '</div>'
             )
         else:
             report = (
@@ -2491,21 +2526,17 @@ def make_observation_table(data):
             f'<tr>'
             f'<td class="serial">{i}</td>'
             f'<td>{escape(txt(row["Observation"], "—"))}</td>'
-            f'<td><span class="pillar-badge {pillar_class}">'
-            f'{pillar}</span></td>'
-            f'<td><span class="severity-badge {severity_class}">'
-            f'{severity}</span></td>'
-            f'<td class="department">'
-            f'{escape(txt(row["Department"], "—"))}</td>'
-            f'<td><span class="{status_class}">{status}</span></td>'
+            f'<td><span class="pillar-badge {pillar_class}">{escape(pillar)}</span></td>'
+            f'<td><span class="severity-badge {severity_class}">{escape(severity)}</span></td>'
+            f'<td class="department">{escape(txt(row["Department"], "—"))}</td>'
+            f'<td><span class="{status_class}">{escape(status)}</span></td>'
             f'<td>{report}</td>'
             f'</tr>'
         )
 
     if not rows:
         rows.append(
-            '<tr><td colspan="7" '
-            'style="text-align:center;padding:20px">'
+            '<tr><td colspan="7" style="text-align:center;padding:20px">'
             'No observations available for the selected department.'
             '</td></tr>'
         )
@@ -2775,4 +2806,3 @@ with st.container(border=True):
         make_observation_table(filtered),
         unsafe_allow_html=True,
     )
-
