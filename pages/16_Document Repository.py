@@ -1,4 +1,5 @@
 
+
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -14,6 +15,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
 import base64
+import html
 import streamlit.components.v1 as components
 
 # ============================================================
@@ -749,11 +751,13 @@ st.markdown(
 # Google Sheet configuration
 # -----------------------------
 SHEET_ID = "1--X0TT5Ts92EKAxrhV-fQgqeTHBX3rDVc1Egg74MewM"
+INTERLOCK_BYPASS_GID = "1337510162"  # psm_data tab from the supplied Google Sheets URL
 
 SHEET_NAMES = {
     "mom": "MOM",
     "training": "TRAINING PPTS",
     "procedure": "PSM Procedure",
+    "interlock_bypass": "psm_data",
 }
 
 # -----------------------------
@@ -996,6 +1000,21 @@ st.markdown(
         line-height: 0;
     }
 
+    /* Interlock Bypass: show all departments in a compact scrollable table */
+    .scroll-table {
+        max-height: 330px;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        scrollbar-width: thin;
+        scrollbar-color: #9bb2cc #edf3f8;
+    }
+
+    .scroll-table .repo-table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+    }
+
     .repo-table {
         width: 100%;
         height: auto !important;
@@ -1222,6 +1241,32 @@ st.markdown(
         margin-top: 3px;
     }
 
+    /* ---------- Interlock bypass status badges ---------- */
+    .status-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 92px;
+        padding: 4px 12px;
+        border-radius: 16px;
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 18px;
+        white-space: nowrap;
+    }
+    .status-submitted { background: #119b3d; }
+    .status-not-submitted { background: #dc2029; }
+
+    .status-partial { background: #e6a000; }
+
+    .interlock-title {
+        color: #0036b3;
+    }
+    .interlock-title:after {
+        background: #0036b3;
+    }
+
     /* Remove extra gaps around columns */
     div[data-testid="column"] {
         padding-top: 0 !important;
@@ -1357,7 +1402,7 @@ def find_document_column(df):
     candidates = [
         "Document Link", "Document", "Document URL", "File Link",
         "File URL", "File", "PPT Link", "PPT", "MOM Link",
-        "MOM", "Attachment", "URL", "Link", "Drive Link",
+        "MOM", "Report", "Report Link", "Report URL", "Attachment", "URL", "Link", "Drive Link",
         "Google Drive Link", "Document Path"
     ]
 
@@ -1841,6 +1886,67 @@ def load_google_sheet(sheet_name):
 
 
 @st.cache_data(ttl=60, show_spinner=False)
+def load_google_sheet_by_gid(gid):
+    """Load a specific Google Sheets tab by its numeric GID."""
+    csv_url = (
+        f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq"
+        f"?tqx=out:csv&gid={quote(str(gid))}"
+        f"&cachebust={int(datetime.now().timestamp())}"
+    )
+    try:
+        response = requests.get(
+            csv_url,
+            timeout=20,
+            headers={"Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"},
+        )
+        response.raise_for_status()
+        df = normalize_dataframe(pd.read_csv(BytesIO(response.content)))
+
+        # Optional recovery of rich-text hyperlinks. Some corporate networks
+        # intermittently terminate the Google HTML endpoint with SSL EOF.
+        # That must NOT cause the successfully downloaded CSV data to be lost.
+        try:
+            html_url = (
+                f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq"
+                f"?tqx=out:html&gid={quote(str(gid))}"
+            )
+            html_response = requests.get(
+                html_url,
+                timeout=12,
+                headers={
+                    "Cache-Control": "no-cache",
+                    "User-Agent": "Mozilla/5.0",
+                    "Connection": "close",
+                },
+            )
+            html_response.raise_for_status()
+            parser = _GoogleSheetHTMLParser()
+            parser.feed(html_response.text)
+
+            report_col = find_document_column(df)
+            if report_col:
+                col_index = list(df.columns).index(report_col)
+                for (html_row, html_col), href in parser.links.items():
+                    data_row = html_row - 1  # HTML row 0 is the header
+                    if (
+                        0 <= data_row < len(df)
+                        and html_col == col_index
+                        and not extract_url(df.iat[data_row, col_index])
+                    ):
+                        df.iat[data_row, col_index] = href
+        except requests.exceptions.RequestException:
+            # Continue with CSV values; direct URLs and HYPERLINK formulas
+            # remain usable even when rich-text link recovery is unavailable.
+            pass
+        except Exception:
+            pass
+
+        return df, None
+    except Exception as exc:
+        return pd.DataFrame(), f"Unable to load Google Sheet tab GID {gid}: {exc}"
+
+
+@st.cache_data(ttl=60, show_spinner=False)
 def enrich_document_links(df, sheet_name):
     """Merge real Google Sheets document hrefs into the dataframe."""
     if df.empty:
@@ -2031,7 +2137,7 @@ def search_dataframe(df, query):
     return df[mask].copy()
 
 
-def make_table(headers, rows, widths=None):
+def make_table(headers, rows, widths=None, scrollable=False):
     """
     Build an HTML table.
     rows should already contain HTML-safe strings.
@@ -2044,7 +2150,8 @@ def make_table(headers, rows, widths=None):
             width_html += f'<col style="width:{width};">'
         width_html += "</colgroup>"
 
-    html = '<div class="table-wrap"><table class="repo-table">'
+    wrapper_class = "table-wrap scroll-table" if scrollable else "table-wrap"
+    html = f'<div class="{wrapper_class}"><table class="repo-table">'
     html += width_html
     html += "<thead><tr>"
 
@@ -2147,6 +2254,7 @@ def paginated_table(headers, rows, widths, state_key):
 mom_df, mom_error = load_google_sheet(SHEET_NAMES["mom"])
 training_df, training_error = load_google_sheet(SHEET_NAMES["training"])
 procedure_df, procedure_error = load_google_sheet(SHEET_NAMES["procedure"])
+interlock_df, interlock_error = load_google_sheet_by_gid(INTERLOCK_BYPASS_GID)
 
 # Resolve rich-text hyperlinks separately when the XLSX export contains only
 # the visible filename.
@@ -2159,6 +2267,7 @@ for name, error in [
     ("MOM", mom_error),
     ("TRAINING PPTS", training_error),
     ("PSM Procedure", procedure_error),
+    ("Interlock Bypass Record Submission", interlock_error),
 ]:
     if error:
         all_errors.append(f"{name}: {error}")
@@ -2481,6 +2590,123 @@ paginated_table(
 )
 
 
+
+# ============================================================
+# INTERLOCK BYPASS RECORD SUBMISSION
+# Added from the "psm_data" Google Sheet tab
+# Columns expected: Department | Status | Report
+# ============================================================
+
+st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+
+interlock_title_col, interlock_search_col = st.columns(
+    [5.2, 2.3], gap="medium"
+)
+
+with interlock_title_col:
+    st.markdown(
+        '<div class="section-title interlock-title">'
+        'Interlock Bypass Record Submission</div>',
+        unsafe_allow_html=True,
+    )
+
+with interlock_search_col:
+    interlock_search = st.text_input(
+        "Search Interlock Bypass Records",
+        placeholder="⌕  Search Interlock Bypass Record Submission...",
+        label_visibility="collapsed",
+        key="interlock_bypass_search",
+    )
+
+if st.session_state.get("_last_interlock_search") != interlock_search:
+    st.session_state["interlock_bypass_page"] = 0
+    st.session_state["_last_interlock_search"] = interlock_search
+
+interlock_view = search_dataframe(interlock_df, interlock_search)
+
+interlock_department_col = find_column(
+    interlock_view, ["Department", "Department Name"]
+)
+interlock_status_col = find_column(
+    interlock_view, ["Status", "Submission Status"]
+)
+interlock_report_col = find_document_column(interlock_view)
+interlock_remarks_col = find_column(
+    interlock_view, ["Remarks", "Remark", "Comments", "Comment"]
+)
+
+interlock_rows = []
+
+for _, row in interlock_view.iterrows():
+    department = (
+        display_value(row[interlock_department_col])
+        if interlock_department_col else ""
+    )
+    raw_status = (
+        display_value(row[interlock_status_col])
+        if interlock_status_col else ""
+    )
+
+    normalized_status = re.sub(r"\\s+", " ", raw_status.strip()).lower()
+
+    if normalized_status == "submitted":
+        status_html = (
+            '<span class="status-badge status-submitted">Submitted</span>'
+        )
+    elif normalized_status in {
+        "partially submitted",
+        "partial submitted",
+        "partially-submitted",
+        "partial",
+    }:
+        status_html = (
+            '<span class="status-badge status-partial">'
+            'Partially Submitted</span>'
+        )
+    elif normalized_status in {"", "not submitted", "not-submitted"}:
+        status_html = (
+            '<span class="status-badge status-not-submitted">'
+            'Not Submitted</span>'
+        )
+    else:
+        safe_status = html.escape(raw_status)
+        status_html = (
+            f'<span class="status-badge status-partial">{safe_status}</span>'
+        )
+
+    report_value = row[interlock_report_col] if interlock_report_col else None
+    report_html = (
+        document_link_html(report_value)
+        if report_value is not None and extract_url(report_value)
+        else '<span class="no-document">—</span>'
+    )
+
+    remarks_value = (
+        display_value(row[interlock_remarks_col])
+        if interlock_remarks_col else ""
+    )
+    remarks_html = (
+        html.escape(remarks_value)
+        if remarks_value else '<span class="no-document">—</span>'
+    )
+
+    # Escape text values before inserting them into the HTML table.
+    department = html.escape(department)
+    interlock_rows.append([
+        department, status_html, report_html, remarks_html
+    ])
+
+st.markdown(
+    make_table(
+        ["Department", "Status", "Document View", "Remarks"],
+        interlock_rows,
+        ["32%", "23%", "22%", "23%"],
+        scrollable=True,
+    ),
+    unsafe_allow_html=True,
+)
+
+
 # ============================================================
 # Footer
 # ============================================================
@@ -2489,3 +2715,4 @@ st.markdown(
     '<div class="data-status">Data source: Google Sheets • Use “↻ Refresh Data” after making sheet changes.</div>',
     unsafe_allow_html=True,
 )
+
