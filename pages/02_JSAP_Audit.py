@@ -2665,7 +2665,11 @@ def make_department_summary(data, selected_department="All Departments"):
         high_count = int((group["Severity"] == "High").sum())
         medium_count = int((group["Severity"] == "Medium").sum())
         low_count = int((group["Severity"] == "Low").sum())
+
+        # Google Sheet status mapping: TRUE = Closed, FALSE = Open.
+        # status_value() normalizes boolean and text values to these labels.
         closed_count = int((group["Compliance"] == "Closed").sum())
+        open_count = int((group["Compliance"] == "Open").sum())
         compliance_percent = pct(closed_count, total_count)
         safe_department = escape(txt(department, "Common "))
 
@@ -2689,6 +2693,8 @@ def make_department_summary(data, selected_department="All Departments"):
             f'<td><span class="dept-severity dept-high">{high_count}</span></td>'
             f'<td><span class="dept-severity dept-medium">{medium_count}</span></td>'
             f'<td><span class="dept-severity dept-low">{low_count}</span></td>'
+            f'<td><span class="dept-status dept-open-count">{open_count}</span></td>'
+            f'<td><span class="dept-status dept-closed-count">{closed_count}</span></td>'
             f'<td><div class="dept-compliance {compliance_class}">'
             f'<div class="dept-progress"><span style="width:{max(0, min(100, compliance_percent)):.1f}%"></span></div>'
             f'<strong>{compliance_percent:.1f}%</strong>'
@@ -2697,7 +2703,11 @@ def make_department_summary(data, selected_department="All Departments"):
         )
 
     department_count = len(rows)
-    columns = ["Plant / Department", "Total Observation", "High Severity", "Medium Severity", "Low Severity", "Compliance"]
+    columns = [
+        "Plant / Department", "Total Observation",
+        "High Severity", "Medium Severity", "Low Severity",
+        "Open Observation", "Closed Observation", "Compliance",
+    ]
     return (
         '<div class="dept-summary-shell">'
         '<div class="dept-summary-heading">'
@@ -2706,9 +2716,10 @@ def make_department_summary(data, selected_department="All Departments"):
         '<div class="dept-summary-wrap">'
         '<table class="dept-summary-table">'
         '<colgroup>'
-        '<col style="width:31%"><col style="width:12%">'
-        '<col style="width:13%"><col style="width:12%">'
-        '<col style="width:10%"><col style="width:22%">'
+        '<col style="width:25%"><col style="width:10%">'
+        '<col style="width:10%"><col style="width:10%">'
+        '<col style="width:8%"><col style="width:9%">'
+        '<col style="width:9%"><col style="width:19%">'
         '</colgroup><thead><tr>'
         + ''.join(f'<th>{escape(col)}</th>' for col in columns)
         + '</tr></thead><tbody>'
@@ -2736,6 +2747,9 @@ def render_excel_resizable_table(table_html, table_type="summary", height=340):
         .dept-number{display:inline-flex;min-width:29px;justify-content:center;padding:4px 9px;border-radius:7px;background:#EAF2FC;color:#174F91;font-weight:850}
         .dept-severity{display:inline-block;min-width:27px;padding:4px 9px;border-radius:6px;font-weight:850}
         .dept-high{background:#FFF0F0;color:#D92D20}.dept-medium{background:#FFF6E5;color:#B96A00}.dept-low{background:#EAF8F1;color:#16804A}
+        .dept-status{display:inline-flex;min-width:29px;justify-content:center;padding:4px 9px;border-radius:6px;font-weight:850}
+        .dept-open-count{background:#FFF0F0;color:#D92D20}
+        .dept-closed-count{background:#EAF8F1;color:#16804A}
         .dept-compliance{display:flex;align-items:center;gap:8px;min-width:0}
         .dept-progress{flex:1;height:11px;min-width:24px;overflow:hidden;border-radius:10px;background:#E9EEF5}
         .dept-progress span{display:block;height:100%;border-radius:10px}
