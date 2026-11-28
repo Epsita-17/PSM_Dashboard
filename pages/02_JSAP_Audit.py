@@ -71,7 +71,7 @@ st.markdown(
 
     iframe {
     display: block !important;
-    margin-top: -10px !important;
+    margin-top: 0 !important;
     padding-top: 0 !important;
     border: 0 !important;
 }
@@ -777,17 +777,9 @@ components.html(
 
 
 
-st.markdown(
-    """
-    <style>
-    /* Reduce blank space reserved below the header */
-    div[data-testid="stVerticalBlock"] > div:has(> iframe) {
-        margin-bottom: -30px !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+# Do not apply negative margins to iframe blocks: the dashboard tables
+# also render in iframes, and those margins were cancelling the table gaps.
+
 
 
 
@@ -802,14 +794,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 import plotly.graph_objects as go
 
-# =========================================================
-# PAGE CONFIGURATION
-# =========================================================
-st.set_page_config(
-    page_title="JSAP Audit Dashboard",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
+# JSAP audit dashboard uses the page configuration defined above.
 
 SPREADSHEET_ID = "1--X0TT5Ts92EKAxrhV-fQgqeTHBX3rDVc1Egg74MewM"
 
@@ -1141,6 +1126,147 @@ st.markdown(
         background: #EAFBF6;
         border-color: #9BE8D1;
         color: #087C5C;
+    }
+
+    /* Eye-catching department summary - isolated styles; KPI and observation table untouched */
+    .dept-summary-shell {
+        width: 100%;
+        border: 1px solid #D6E4F5;
+        border-radius: 11px;
+        overflow: hidden;
+        background: linear-gradient(180deg, #FFFFFF 0%, #F8FBFF 100%);
+        box-shadow: 0 3px 12px rgba(23, 63, 120, 0.08);
+    }
+
+    .dept-summary-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 13px;
+        color: #FFFFFF;
+        background: linear-gradient(100deg, #173F78 0%, #245FA3 58%, #367FC0 100%);
+        font-size: 12px;
+        font-weight: 850;
+        letter-spacing: .35px;
+    }
+
+    .dept-summary-heading small {
+        display: inline-block;
+        padding: 3px 9px;
+        border: 1px solid rgba(255,255,255,.32);
+        border-radius: 20px;
+        background: rgba(255,255,255,.14);
+        color: #FFFFFF;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: .2px;
+        white-space: nowrap;
+    }
+
+    .dept-summary-wrap {
+        width: 100%;
+        max-height: 270px;
+        overflow: auto;
+        box-sizing: border-box;
+        background: #FFFFFF;
+        scrollbar-color: #91B5DD #EDF3FA;
+    }
+
+    .dept-summary-table {
+        width: 100%;
+        min-width: 0;
+        border-collapse: separate;
+        border-spacing: 0;
+        table-layout: fixed;
+        color: #294765;
+        font-size: 12px;
+        text-align: center;
+    }
+
+    .dept-summary-table th,
+    .dept-summary-table td {
+        padding: 10px 12px;
+        height: 42px;
+        border-right: 1px solid #E6EDF5;
+        border-bottom: 1px solid #E6EDF5;
+        vertical-align: middle;
+        overflow-wrap: anywhere;
+    }
+
+    .dept-summary-table th {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        background: #F0F5FB;
+        color: #526A86;
+        font-size: 10px;
+        font-weight: 850;
+        text-transform: uppercase;
+        letter-spacing: .35px;
+        white-space: nowrap;
+    }
+
+    .dept-summary-table td:first-child {
+        text-align: left;
+        color: #173F78;
+        font-weight: 800;
+    }
+
+    .dept-summary-table th:last-child,
+    .dept-summary-table td:last-child { border-right: none; }
+
+    .dept-summary-table tbody tr:nth-child(even) td { background: #F9FBFE; }
+    .dept-summary-table tbody tr:hover td { background: #EDF6FF; }
+
+    .dept-number {
+        display: inline-flex;
+        min-width: 29px;
+        justify-content: center;
+        padding: 4px 9px;
+        border-radius: 7px;
+        background: #EAF2FC;
+        color: #174F91;
+        font-weight: 850;
+    }
+    .dept-severity {
+        display: inline-block;
+        min-width: 27px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        font-weight: 850;
+    }
+    .dept-high { background: #FFF0F0; color: #D92D20; }
+    .dept-medium { background: #FFF6E5; color: #B96A00; }
+    .dept-low { background: #EAF8F1; color: #16804A; }
+    .dept-compliance { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .dept-progress { flex: 1; height: 11px; min-width: 24px; overflow: hidden; border-radius: 10px; background: #E9EEF5; }
+    .dept-progress span { display: block; height: 100%; border-radius: 10px; }
+    .dept-compliance strong { min-width: 52px; font-size: 11.5px; font-weight: 850; text-align: right; }
+    .compliance-red .dept-progress span { background: linear-gradient(90deg, #DC2626, #F87171); }
+    .compliance-red strong { color: #B91C1C; }
+    .compliance-orange .dept-progress span { background: linear-gradient(90deg, #D97706, #FBBF24); }
+    .compliance-orange strong { color: #B45309; }
+    .compliance-yellow .dept-progress span { background: linear-gradient(90deg, #CA8A04, #FDE047); }
+    .compliance-yellow strong { color: #A16207; }
+    .compliance-blue .dept-progress span { background: linear-gradient(90deg, #2563EB, #60A5FA); }
+    .compliance-blue strong { color: #1D4ED8; }
+    .compliance-green .dept-progress span { background: linear-gradient(90deg, #16A34A, #4ADE80); }
+    .compliance-green strong { color: #15803D; }
+
+    .obs-register-heading {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        box-sizing: border-box;
+        margin: 0 0 8px 0;
+        padding: 9px 13px;
+        border-radius: 8px;
+        color: #FFFFFF;
+        background: linear-gradient(100deg, #173F78 0%, #245FA3 58%, #367FC0 100%);
+        font-size: 12px;
+        font-weight: 850;
+        letter-spacing: .35px;
     }
 
     .obs-table-wrap {
@@ -2489,6 +2615,245 @@ def kpi_html(label, value, subtitle, css_class):
 
 
 # =========================================================
+# PLANT / DEPARTMENT NAME NORMALIZATION
+# =========================================================
+def split_plant_departments(value):
+    """Expand comma/ampersand-separated plant names into individual units."""
+    raw = txt(value, "All")
+    parts = re.split(r",|&|\band\b", raw, flags=re.IGNORECASE)
+    names = []
+    for part in parts:
+        name = re.sub(r"\s+", " ", part).strip(" -;|")
+        if not name:
+            continue
+        if name.lower() in {"all", "common", "common "}:
+            name = "Common "
+        if name not in names:
+            names.append(name)
+    return names or ["Common "]
+
+
+# =========================================================
+# DEPARTMENT-WISE SEVERITY SUMMARY TABLE
+# =========================================================
+def make_department_summary(data, selected_department="All Departments"):
+    """Render a polished plant-wise severity summary without changing source data."""
+    if data.empty:
+        return (
+            '<div class="dept-summary-shell">'
+            '<div class="dept-summary-heading">DEPARTMENT-WISE OBSERVATION SUMMARY</div>'
+            '<div style="padding:14px;color:#6B7F95;font-size:11px;">'
+            'No department data available.</div></div>'
+        )
+
+    summary = data.copy()
+    summary["Department"] = summary["Department"].apply(
+        lambda value: split_plant_departments(value)
+    )
+    # Each named plant receives one count for a multi-plant observation.
+    # Entries recorded as All are grouped under Common .
+    summary = summary.explode("Department", ignore_index=True)
+    if selected_department != "All Departments":
+        summary = summary[summary["Department"] == selected_department].copy()
+    summary["Severity"] = summary["Severity"].apply(severity_value)
+    summary["Compliance"] = summary["Compliance"].apply(status_value)
+
+    grouped = summary.groupby("Department", sort=True, dropna=False)
+    rows = []
+    for department, group in grouped:
+        total_count = len(group)
+        high_count = int((group["Severity"] == "High").sum())
+        medium_count = int((group["Severity"] == "Medium").sum())
+        low_count = int((group["Severity"] == "Low").sum())
+        closed_count = int((group["Compliance"] == "Closed").sum())
+        compliance_percent = pct(closed_count, total_count)
+        safe_department = escape(txt(department, "Common "))
+
+        # Match the dashboard performance bands so compliance colours
+        # communicate the percentage consistently.
+        if compliance_percent < 40:
+            compliance_class = "compliance-red"
+        elif compliance_percent < 60:
+            compliance_class = "compliance-orange"
+        elif compliance_percent < 80:
+            compliance_class = "compliance-yellow"
+        elif compliance_percent < 90:
+            compliance_class = "compliance-blue"
+        else:
+            compliance_class = "compliance-green"
+
+        rows.append(
+            '<tr>'
+            f'<td>{safe_department}</td>'
+            f'<td><span class="dept-number">{total_count}</span></td>'
+            f'<td><span class="dept-severity dept-high">{high_count}</span></td>'
+            f'<td><span class="dept-severity dept-medium">{medium_count}</span></td>'
+            f'<td><span class="dept-severity dept-low">{low_count}</span></td>'
+            f'<td><div class="dept-compliance {compliance_class}">'
+            f'<div class="dept-progress"><span style="width:{max(0, min(100, compliance_percent)):.1f}%"></span></div>'
+            f'<strong>{compliance_percent:.1f}%</strong>'
+            '</div></td>'
+            '</tr>'
+        )
+
+    department_count = len(rows)
+    columns = ["Plant / Department", "Total Observation", "High Severity", "Medium Severity", "Low Severity", "Compliance"]
+    return (
+        '<div class="dept-summary-shell">'
+        '<div class="dept-summary-heading">'
+        '<span>DEPARTMENT-WISE OBSERVATION SUMMARY</span>'
+        '</div>'
+        '<div class="dept-summary-wrap">'
+        '<table class="dept-summary-table">'
+        '<colgroup>'
+        '<col style="width:31%"><col style="width:12%">'
+        '<col style="width:13%"><col style="width:12%">'
+        '<col style="width:10%"><col style="width:22%">'
+        '</colgroup><thead><tr>'
+        + ''.join(f'<th>{escape(col)}</th>' for col in columns)
+        + '</tr></thead><tbody>'
+        + ''.join(rows)
+        + '</tbody></table></div></div>'
+    )
+
+
+
+def render_excel_resizable_table(table_html, table_type="summary", height=340):
+    """Render a dashboard table with Excel-like drag handles on column borders."""
+    if table_type == "summary":
+        table_css = """
+        .dept-summary-shell{display:block;width:100%;box-sizing:border-box;border:2px solid #24558A;border-radius:8px;overflow:hidden;background:#fff;box-shadow:0 3px 12px rgba(23,63,120,.08);font-family:Arial,sans-serif;padding-bottom:0}
+        .dept-summary-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 13px;min-height:36px;color:#fff;background:linear-gradient(100deg,#173F78 0%,#245FA3 58%,#367FC0 100%);font-size:12px;font-weight:850;letter-spacing:.35px}
+        .dept-summary-heading small{display:inline-block;padding:3px 9px;border:1px solid rgba(255,255,255,.32);border-radius:20px;background:rgba(255,255,255,.14);color:#fff;font-size:9px;font-weight:700;white-space:nowrap}
+        .dept-summary-wrap{display:block;width:100%;max-height:none;overflow:visible;box-sizing:border-box;background:#fff;border-bottom:0;padding-bottom:0}
+        .dept-summary-table{width:100%;min-width:0;border-collapse:separate;border-spacing:0;table-layout:fixed;color:#294765;font-size:12px;text-align:center;font-family:Arial,sans-serif}
+        .dept-summary-table th,.dept-summary-table td{box-sizing:border-box;padding:10px 12px;height:42px;border-right:1px solid #E6EDF5;border-bottom:1px solid #E6EDF5;vertical-align:middle;overflow-wrap:anywhere}
+        .dept-summary-table thead th{position:-webkit-sticky;position:sticky;top:0;z-index:30;background:#EAF5FF;color:#0645C0;padding:10px 7px;border-bottom:1px solid #C9E3FF;border-right:1px solid #D6E9FF;font-weight:800;text-align:center;white-space:nowrap;box-sizing:border-box}
+        .dept-summary-table td:first-child{text-align:left;color:#173F78;font-weight:800}
+        .dept-summary-table th:last-child,.dept-summary-table td:last-child{border-right:none}
+        .dept-summary-table tbody tr:nth-child(even) td{background:#F9FBFE}
+        .dept-summary-table tbody tr:hover td{background:#EDF6FF}.dept-summary-table tbody tr:last-child td{border-bottom:1px solid #E6EDF5}
+        .dept-number{display:inline-flex;min-width:29px;justify-content:center;padding:4px 9px;border-radius:7px;background:#EAF2FC;color:#174F91;font-weight:850}
+        .dept-severity{display:inline-block;min-width:27px;padding:4px 9px;border-radius:6px;font-weight:850}
+        .dept-high{background:#FFF0F0;color:#D92D20}.dept-medium{background:#FFF6E5;color:#B96A00}.dept-low{background:#EAF8F1;color:#16804A}
+        .dept-compliance{display:flex;align-items:center;gap:8px;min-width:0}
+        .dept-progress{flex:1;height:11px;min-width:24px;overflow:hidden;border-radius:10px;background:#E9EEF5}
+        .dept-progress span{display:block;height:100%;border-radius:10px}
+        .dept-compliance strong{min-width:52px;font-size:11.5px;font-weight:850;text-align:right}
+        .compliance-red .dept-progress span{background:linear-gradient(90deg,#DC2626,#F87171)}.compliance-red strong{color:#B91C1C}
+        .compliance-orange .dept-progress span{background:linear-gradient(90deg,#D97706,#FBBF24)}.compliance-orange strong{color:#B45309}
+        .compliance-yellow .dept-progress span{background:linear-gradient(90deg,#CA8A04,#FDE047)}.compliance-yellow strong{color:#A16207}
+        .compliance-blue .dept-progress span{background:linear-gradient(90deg,#2563EB,#60A5FA)}.compliance-blue strong{color:#1D4ED8}
+        .compliance-green .dept-progress span{background:linear-gradient(90deg,#16A34A,#4ADE80)}.compliance-green strong{color:#15803D}
+        """
+        table_selector = ".dept-summary-table"
+    else:
+        table_css = """
+        .obs-register-shell{display:block;width:100%;box-sizing:border-box;border:2px solid #24558A;border-radius:8px;overflow:hidden;background:#fff;box-shadow:0 3px 12px rgba(23,63,120,.08);font-family:Arial,sans-serif}
+        .obs-register-shell .dept-summary-heading{display:flex;align-items:center;justify-content:flex-start;padding:9px 13px;min-height:36px;box-sizing:border-box;color:#fff;background:linear-gradient(100deg,#173F78 0%,#245FA3 58%,#367FC0 100%);font-size:12px;font-weight:850;letter-spacing:.35px}
+        .obs-table-wrap{display:block;width:100%;max-height:390px;overflow:auto;border:0;border-radius:0;box-sizing:border-box;scrollbar-color:#8CB5FF #EDF6FF}
+        .obs-table tbody tr:last-child td{border-bottom:1px solid #E6EDF5}
+        .obs-table{width:100%;min-width:1020px;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px;color:#0645C0;font-family:Arial,sans-serif}
+        .obs-table thead th{position:-webkit-sticky;position:sticky;top:0;z-index:30;background:#EAF5FF;color:#0645C0;padding:10px 7px;height:42px;border-bottom:1px solid #C9E3FF;border-right:1px solid #D6E9FF;font-weight:800;text-align:center;white-space:nowrap;box-sizing:border-box}
+        .obs-table th.left{text-align:left}
+        .obs-table td{padding:10px 12px;min-height:42px;border-bottom:1px solid #E6EDF5;border-right:1px solid #E6EDF5;vertical-align:middle;line-height:1.4;background:#fff;overflow-wrap:anywhere;box-sizing:border-box}
+        .obs-table tbody tr:nth-child(even) td{background:#F9FBFE}.obs-table tbody tr:hover td{background:#EDF6FF}
+        .obs-table th:last-child,.obs-table td:last-child{border-right:none}
+        .obs-table td.serial,.obs-table td.department{text-align:center}
+        .pillar-badge,.severity-badge,.status-open,.status-closed{display:block;text-align:center;border-radius:7px;padding:6px 3px;font-weight:700;font-size:11px;white-space:nowrap}
+        .pillar-psm{background:#D9EEFF;color:#0645C0}.pillar-moc{background:#D8F7EA;color:#00784B}
+        .severity-high{background:#FFE4E4;color:#E50000}.severity-medium{background:#FFF3D6;color:#B75B00}.severity-low{background:#E3F8F0;color:#007A4C}
+        .status-open{border:1px solid #FF3838;background:#FFF8F8;color:#E50000}.status-closed{border:1px solid #13A36B;background:#F1FFF8;color:#007A4C}
+        """
+        table_selector = ".obs-table"
+
+    script = f"""
+    <script>
+    (function() {{
+      const table = document.querySelector('{table_selector}');
+      if (!table) return;
+      const cols = table.querySelectorAll('colgroup col');
+      const headers = table.querySelectorAll('thead th');
+      if (!cols.length || !headers.length) return;
+
+      headers.forEach((header, index) => {{
+        if (index >= cols.length - 1) return;
+        // Keep every header cell sticky while positioning the resize handle.
+        // Setting this to 'relative' would cancel sticky positioning for all
+        // but the final column, which caused the user's reported display issue.
+        header.style.position = 'sticky';
+        header.style.top = '0';
+        header.style.zIndex = '30';
+        const grip = document.createElement('div');
+        grip.className = 'excel-col-resizer';
+        grip.title = 'Drag to resize this column (Excel style)';
+        header.appendChild(grip);
+
+        grip.addEventListener('pointerdown', (event) => {{
+          event.preventDefault();
+          event.stopPropagation();
+          const firstCol = cols[index];
+          const secondCol = cols[index + 1];
+          const firstStart = firstCol.getBoundingClientRect().width;
+          const secondStart = secondCol.getBoundingClientRect().width;
+          const startX = event.clientX;
+          grip.classList.add('dragging');
+          grip.setPointerCapture(event.pointerId);
+
+          const onMove = (moveEvent) => {{
+            const delta = moveEvent.clientX - startX;
+            const minFirst = 55;
+            const minSecond = 55;
+            const maxDelta = secondStart - minSecond;
+            const minDelta = minFirst - firstStart;
+            const adjusted = Math.max(minDelta, Math.min(maxDelta, delta));
+            firstCol.style.width = (firstStart + adjusted) + 'px';
+            secondCol.style.width = (secondStart - adjusted) + 'px';
+          }};
+
+          const onUp = () => {{
+            grip.classList.remove('dragging');
+            grip.removeEventListener('pointermove', onMove);
+            grip.removeEventListener('pointerup', onUp);
+            grip.removeEventListener('pointercancel', onUp);
+          }};
+          grip.addEventListener('pointermove', onMove);
+          grip.addEventListener('pointerup', onUp);
+          grip.addEventListener('pointercancel', onUp);
+        }});
+      }});
+    }})();
+    </script>
+    """
+
+    if table_type == "observation":
+        table_html = (
+            '<div class="obs-register-shell">'
+            '<div class="dept-summary-heading">JSAP AUDIT OBSERVATION REGISTER</div>'
+            + table_html
+            + '</div>'
+        )
+
+    document = f"""
+    <!doctype html>
+    <html><head><meta charset="utf-8">
+    <style>
+      html,body{{margin:0;padding:0;width:100%;font-family:Arial,sans-serif;background:#fff}}
+      *{{box-sizing:border-box}}
+      {table_css}
+      .excel-col-resizer{{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:35;touch-action:none;user-select:none}}
+      .excel-col-resizer:after{{content:'';position:absolute;top:18%;bottom:18%;left:4px;width:2px;background:transparent;border-radius:2px}}
+      .excel-col-resizer:hover:after,.excel-col-resizer.dragging:after{{background:#2878D0;box-shadow:0 0 0 1px rgba(40,120,208,.12)}}
+      .excel-col-resizer.dragging{{background:rgba(40,120,208,.06)}}
+    </style></head><body>
+    {table_html}
+    {script}
+    </body></html>
+    """
+    components.html(document, height=height, scrolling=False)
+
+
+# =========================================================
 # OBSERVATION TABLE
 # =========================================================
 def make_observation_table(data):
@@ -2509,18 +2874,16 @@ def make_observation_table(data):
 
         # Display the actual report text from Google Sheets.
         report_text = txt(row.get("Compliance Report", ""))
+        report_text = txt(row.get("Compliance Report", ""))
+
         if report_text:
             report = (
-                '<div style="text-align:left; white-space:pre-wrap; '
-                'overflow-wrap:anywhere; font-size:11px; color:#8292BD;">'
-                f'{escape(report_text)}'
-                '</div>'
+                f'<div style="text-align:left; white-space:pre-wrap; '
+                f'overflow-wrap:anywhere; font-size:11px; color:#8292BD;">'
+                f'{escape(report_text)}</div>'
             )
         else:
-            report = (
-                '<span class="report-unavailable">'
-                'No Report Attached</span>'
-            )
+            report = ""
 
         rows.append(
             f'<tr>'
@@ -2680,11 +3043,10 @@ with st.container(border=True):
     departments = ["All Departments"]
 
     if not observations.empty:
-        departments += sorted({
-            txt(value)
-            for value in observations["Department"]
-            if txt(value) and txt(value) != "All"
-        })
+        department_options = set()
+        for value in observations["Department"]:
+            department_options.update(split_plant_departments(value))
+        departments += sorted(department_options)
 
     _, filter_col = st.columns([4.5, 1.15], gap="small")
 
@@ -2704,8 +3066,9 @@ with st.container(border=True):
         and not filtered.empty
     ):
         filtered = filtered[
-            filtered["Department"].astype(str).str.strip()
-            == selected_department
+            filtered["Department"].apply(
+                lambda value: selected_department in split_plant_departments(value)
+            )
         ].copy()
 
     total = len(filtered)
@@ -2797,12 +3160,32 @@ with st.container(border=True):
                 unsafe_allow_html=True,
             )
 
+    # Add clear breathing room between KPI cards and the department summary.
     st.markdown(
-        "<div style='height:14px'></div>",
+        "<div style='display:block;clear:both;height:30px;min-height:30px;margin:0;padding:0;'></div>",
         unsafe_allow_html=True,
     )
 
+    # Excel-style: drag the vertical borders in the table header to resize columns.
+    summary_html = make_department_summary(filtered, selected_department)
+    # Fit every department row in the summary panel; scrolling is left to the main page.
+    summary_row_count = max(0, summary_html.count("</tr>") - 1)  # exclude header row
+    summary_iframe_height = 126 + (summary_row_count * 42)
+    render_excel_resizable_table(
+        summary_html,
+        table_type="summary",
+        height=summary_iframe_height,
+    )
+
+    # Clear visual separation between the summary and detailed registers.
     st.markdown(
-        make_observation_table(filtered),
+        "<div style='display:block;clear:both;height:32px;min-height:32px;margin:0;padding:0;'></div>",
         unsafe_allow_html=True,
+    )
+
+    observation_html = make_observation_table(filtered)
+    render_excel_resizable_table(
+        observation_html,
+        table_type="observation",
+        height=450,
     )
