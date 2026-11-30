@@ -528,7 +528,7 @@ fy26_actual_green_data = {
     "OP": [(1, 4, ""),],
     "MOC": [(1, 8, ""),],
     "PSSR": [(1, 4, ""),],
-    "MIQA": [(21, 16, ""),],
+    "MIQA": [(21, 13, ""),],
 }
 
 # Yellow actual blocks shown in the supplied image.
