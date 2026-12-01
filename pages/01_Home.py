@@ -525,18 +525,22 @@ fy26_plan_data = {
 # Green = completed/actual green blocks.
 fy26_actual_green_data = {
     "PT": [(1, 4, ""),],
+    "PHA": [(5, 12, ""),],  # 2nd PHA: green
+    "LOPA": [(13, 4, "")],  # For 2nd PHA: green
+    "Bow Tie": [(13, 4, "")],  # For 2nd PHA: green
     "OP": [(1, 4, ""),],
     "MOC": [(1, 8, ""),],
     "PSSR": [(1, 4, ""),],
-    "MIQA": [(21, 13, ""),],
+    "MIQA": [(21, 16, ""),],
 }
 
 # Yellow actual blocks shown in the supplied image.
 fy26_actual_yellow_data = {
     "PT": [(17, 4, ""),],
-    "PHA": [(5, 12, ""), (21, 12, "")],
-    "LOPA": [(13, 4, ""), (29, 4, "")],
-    "Bow Tie": [(13, 4, ""), (29, 4, "")],
+    "PHA": [(21, 13, "")],  # Sep W1 through Dec W1 only
+    "OP": [(33, 1, "")],    # 2nd OP: yellow through Dec-26 week 1
+    "LOPA": [(29, 5, "")],  # Nov W1 through Dec W1 only
+    "Bow Tie": [(29, 5, "")],  # Nov W1 through Dec W1 only
 }
 
 def _fy26_cells(activity, bars, bar_class):
@@ -1876,4 +1880,3 @@ components.html(
     height=3100,
     scrolling=False
 )
-
