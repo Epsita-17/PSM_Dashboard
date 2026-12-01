@@ -524,7 +524,7 @@ fy26_plan_data = {
 # Actual bars reproduced from the supplied image.
 # Green = completed/actual green blocks.
 fy26_actual_green_data = {
-    "PT": [(1, 4, ""),],
+    "PT": [(1, 4, ""), (17, 4, "")],  # 3rd PT changed from yellow to green
     "PHA": [(5, 12, ""),],  # 2nd PHA: green
     "LOPA": [(13, 4, "")],  # For 2nd PHA: green
     "Bow Tie": [(13, 4, "")],  # For 2nd PHA: green
@@ -536,7 +536,7 @@ fy26_actual_green_data = {
 
 # Yellow actual blocks shown in the supplied image.
 fy26_actual_yellow_data = {
-    "PT": [(17, 4, ""),],
+
     "PHA": [(21, 13, "")],  # Sep W1 through Dec W1 only
     "OP": [(33, 1, "")],    # 2nd OP: yellow through Dec-26 week 1
     "LOPA": [(29, 5, "")],  # Nov W1 through Dec W1 only
