@@ -1054,34 +1054,6 @@ st.markdown(
     "<div style='height:12px;'></div>",
     unsafe_allow_html=True
 )
-# ============================================================
-# MOVE DEPARTMENT SECTION UP
-# ============================================================
-
-st.markdown("""
-<style>
-
-/* Move ONLY the department selector upward.
-   Do NOT move or resize the header. */
-div[data-testid="stSelectbox"] {
-    margin-top: -55px !important;
-}
-
-/* Keep department label close to selector */
-div[data-testid="stSelectbox"] label {
-    margin-top: 0px !important;
-    padding-top: 0px !important;
-}
-
-/* Remove extra spacing inside selector */
-div[data-testid="stSelectbox"] > div {
-    margin-top: 0px !important;
-}
-
-</style>
-""", unsafe_allow_html=True)
-
-
 # HELPERS
 # ============================================================
 def norm(value):
@@ -2283,981 +2255,2015 @@ st.markdown(
     unsafe_allow_html=True,
 )
 # ============================================================
-# TWO-COLUMN EXECUTIVE VIEW
+
+# ============================================================
+# SECTION 3/4 COMPATIBILITY HELPERS
+# Connect the supplied Section 3 code to this dashboard's
+# existing Google Sheet ID and common data utilities.
 # ============================================================
 
-left_section, right_section = st.columns([1, 1], gap="small")
+import concurrent.futures
+import html
+from urllib.parse import quote
 
-st.markdown("""
-    <style>
-.psm-matrix-wrap{
-width:100%;
-height:500px;
-box-sizing:border-box;
-background:#ffffff;
-border:1px solid #cbdce8;
-border-radius:10px;
-padding:10px;
-margin:0 !important;
-box-shadow:0 2px 8px rgba(15,60,90,.06);
-overflow:hidden;
+SHEET_ID = SPREADSHEET_ID
+
+def normalize(value):
+    if pd.isna(value):
+        return ""
+    return re.sub(r"[^a-z0-9]+", " ", str(value).strip().lower()).strip()
+
+def find_column(frame, aliases):
+    return find_col(frame, aliases)
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_sheet(sheet_name, header=0):
+    url = (
+        f"https://docs.google.com/spreadsheets/d/{SHEET_ID}"
+        f"/gviz/tq?tqx=out:csv&sheet={quote(sheet_name)}"
+    )
+    response = requests.get(
+        url,
+        timeout=30,
+        headers={"User-Agent": "Mozilla/5.0"}
+    )
+    response.raise_for_status()
+    content = response.text.lstrip().lower()
+    if content.startswith("<!doctype html") or content.startswith("<html"):
+        raise ValueError(f"Google Sheets access error: {sheet_name}")
+    frame = pd.read_csv(io.StringIO(response.text), header=header)
+    return frame.dropna(how="all").dropna(axis=1, how="all")
+
+
+# ============================================================
+# SECTION 3 - PSM LEADING VS LAGGING INDICATORS MATRIX
+# ============================================================
+
+import concurrent.futures
+
+# ============================================================
+# 1. KPI CONFIGURATION
+# ============================================================
+
+S3_KPIS = [
+    ("PHA Recommendation Closure", "≥95%", "Monthly", "percentage", 95),
+    ("Management of Change (MOC) Compliance", "100%", "Monthly", "percentage", 100),
+    ("Pre-Startup Safety Review (PSSR) Compliance", "100%", "Monthly", "percentage", 100),
+    ("PSM Critical Equipment & C4/C5 Barrier Integrity", "0", "Monthly", "zero", 0),
+    ("Safety Interlock / SIS Bypass Management", "0", "Weekly", "zero", 0),
+    ("Alarm Management Compliance", "≥95%", "Monthly", "percentage", 95),
+    ("Safe Operating Limit Compliance", "0", "Monthly", "zero", 0),
+    ("PSM Competency & Training", "≥95%", "Quarterly", "percentage", 95),
+    ("JSAP audit observation closure", "≥95%", "Half-Yearly", "percentage", 95),
+    ("C4/C5 Barrier Audit", "100%", "Quarterly", "percentage", 100),
+    ("Process Safety Incidents", "0", "Monthly", "zero", 0),
+    ("Process Safety Near Misses", "0", "Monthly", "zero", 0),
+    ("Process Safety Incident Investigation", "100%", "Monthly", "percentage", 100),
+    ("Process Safety-Related Unplanned Shutdowns", "0", "Monthly", "percentage", 0)
+]
+
+S3_SHEET_NAMES = [
+    "PHA RECOMENDATION",
+    "MOC",
+    "PSSR",
+    "Failure Data",
+    "Interlock",
+    "Interlock Bypass",
+    "SOC-SOL Deviation",
+    "TRAINING",
+    "JSAP Audit Compliance",
+    "Barrier Audit",
+    "PSI"
+]
+
+# ============================================================
+# 2. DEPARTMENT COLUMN CONFIGURATION
+#
+# IMPORTANT:
+# Only these explicitly defined department columns are used.
+# "Area" is treated as a department only in Interlock.
+# ============================================================
+
+S3_DEPARTMENT_COLUMNS = {
+    "PHA RECOMENDATION": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "MOC": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "PSSR": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "Failure Data": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "Interlock": [
+        "Area",
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "Interlock Bypass": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "SOC-SOL Deviation": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "TRAINING": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "JSAP Audit Compliance": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "Barrier Audit": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ],
+
+    "PSI": [
+        "Department",
+        "Department Name",
+        "Dept"
+    ]
 }
-.psm-matrix-head{
-display:flex;
-align-items:center;
-justify-content:space-between;
-background:#07518b;
-color:#ffffff;
-border-radius:7px;
-padding:9px 12px;
-margin-bottom:8px;
-font-size:12px;
-font-weight:950;
-letter-spacing:.2px;
-}
-    .psm-matrix-sub{
-        color:#5f7385;
-        font-size:9px;
-        margin:3px 2px 8px 2px;
-    }
-    .psm-matrix-link{
-        display:inline-block;
-        background:#073f78;
-        color:#ffffff !important;
-        padding:6px 10px;
-        border-radius:5px;
-        text-decoration:none !important;
-        font-size:9px;
-        font-weight:900;
-    }
-    .psm-matrix-table{
-        width:100%;
-        border-collapse:collapse;
-        table-layout:fixed;
-        font-size:9px;
-        color:#173f70;
-    }
-   .psm-matrix-table th{
-background:#07518b;
-color:#ffffff;
-font-weight:950;
-text-align:left;
-padding:7px 6px;
-border:1px solid #07518b;
-}
-    }
-    .psm-matrix-table td{
-        background:#ffffff;
-        padding:6px;
-        border:1px solid #d3dee6;
-        vertical-align:middle;
-    }
-    .psm-matrix-table th:nth-child(1),
-    .psm-matrix-table td:nth-child(1){width:5%;text-align:center;}
-    .psm-matrix-table th:nth-child(2),
-    .psm-matrix-table td:nth-child(2){width:34%;}
-    .psm-matrix-table th:nth-child(3),
-    .psm-matrix-table td:nth-child(3){width:12%;}
-    .psm-matrix-table th:nth-child(4),
-    .psm-matrix-table td:nth-child(4){width:13%;}
-    .psm-matrix-table th:nth-child(5),
-    .psm-matrix-table td:nth-child(5){width:16%;}
-    .psm-matrix-table th:nth-child(6),
-    .psm-matrix-table td:nth-child(6){width:20%;}
-    .matrix-ok{color:#159447;font-weight:900;}
-    .matrix-watch{color:#e5a400;font-weight:900;}
-    .matrix-critical{color:#d71920;font-weight:900;}
-    .matrix-na{color:#8a99a8;font-weight:800;}
-    .matrix-note{
-        font-size:8px;
-        color:#738595;
-        margin-top:6px;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-
-with left_section:
-    # ============================================================
-    # PSM LEADING vs LAGGING INDICATORS MATRIX
-    # ============================================================
-    # This section is self-contained. It uses the existing executive
-    # data/filter logic above and does not replace any existing dashboard section.
-    # ============================================================
 
 
+# ============================================================
+# 3. LOAD GOOGLE SHEETS
+# ============================================================
+
+@st.cache_data(ttl=30, show_spinner=False)
+def s3_load_all_sheets():
+    data = {}
+
+    def load_one(sheet_name):
+
+        try:
+            df = load_sheet(sheet_name)
+
+            if df is None:
+                df = pd.DataFrame()
+
+            return sheet_name, df
+
+        except Exception:
+            return sheet_name, pd.DataFrame()
+
+    with concurrent.futures.ThreadPoolExecutor(
+            max_workers=6
+    ) as executor:
+
+        futures = [
+            executor.submit(load_one, name)
+            for name in S3_SHEET_NAMES
+        ]
+
+        for future in concurrent.futures.as_completed(futures):
+            name, df = future.result()
+            data[name] = df
+
+            # PHA spelling fallback
+
+    if data.get(
+            "PHA RECOMENDATION",
+            pd.DataFrame()
+    ).empty:
+
+        for alternative in [
+            "PHA RECOMMENDATION",
+            "PHA"
+        ]:
+
+            try:
+
+                alternative_df = load_sheet(alternative)
+
+                if (
+                        alternative_df is not None
+                        and not alternative_df.empty
+                ):
+                    data["PHA RECOMENDATION"] = alternative_df
+                    break
+
+            except Exception:
+                continue
+
+    return data
 
 
-    def _matrix_status_pct(df, status_names=None):
-        """Closure percentage from the existing status logic."""
-        if df is None or df.empty:
-            return None
-        total, done, _, _, pct = module_summary(df, status_names)
-        return pct if total else None
+s3_data = s3_load_all_sheets()
 
 
-    def _matrix_status_count(df, candidates):
-        """Count rows matching active/open/pending wording in a status field."""
-        if df is None or df.empty:
-            return None
-        status_col = find_col(df, candidates)
-        if not status_col:
-            return None
-        s = df[status_col].fillna("").astype(str).str.strip().str.lower()
-        valid = s.replace({"nan": "", "none": "", "-": ""})
-        valid = valid[valid != ""]
-        if valid.empty:
-            return 0
-        return int(
-            valid.str.contains(
-                r"active|bypass|due\s*for\s*normalization|normalization\s*pending|pending|open",
-                regex=True,
-                na=False,
-            ).sum()
-        )
+# ============================================================
+# 4. COMMON HELPERS
+# ============================================================
+
+def s3_col(df, aliases):
+    if df is None or df.empty:
+        return None
+
+    return find_column(df, aliases)
 
 
-    def _matrix_yes_count(df, candidates):
-        """Count affirmative records from a source column."""
-        if df is None or df.empty:
-            return None
-        col = find_col(df, candidates)
-        if not col:
-            return None
+def s3_clean(value):
+    if pd.isna(value):
+        return ""
 
-        s = df[col].fillna("").astype(str).str.strip().str.lower()
-        return int(
-            s.str.fullmatch(
-                r"yes|y|true|1|active|occurred|applicable|non[- ]?compliant",
-                case=False,
-                na=False,
-            ).sum()
-        )
+    value = str(value).strip()
 
+    if value.lower() in [
+        "",
+        "nan",
+        "none",
+        "nat",
+        "n/a"
+    ]:
+        return ""
 
-    def _matrix_zero_or_pct(actual, target_type="zero"):
-        """Return status for zero-target count KPIs or percentage KPIs."""
-        if actual is None:
-            return "N/A", "matrix-na"
-        if target_type == "zero":
-            return ("ON TRACK", "matrix-ok") if float(actual) == 0 else ("CRITICAL", "matrix-critical")
-        if float(actual) >= 95:
-            return "ON TRACK", "matrix-ok"
-        if float(actual) >= 80:
-            return "WATCH", "matrix-watch"
-        return "CRITICAL", "matrix-critical"
+    return value
 
 
-    # Use the same selected-department filter for every matrix source.
-    # This avoids showing fixed All-Department values when the executive filter changes.
-    matrix_pt = filter_selected_department(pt, selected_department)
-    matrix_pha = filter_selected_department(pha, selected_department)
-    matrix_rec = filter_selected_department(rec, selected_department)
-    matrix_moc = filter_selected_department(moc, selected_department)
-    matrix_pssr = filter_selected_department(pssr, selected_department)
-    matrix_training = filter_selected_department(training, selected_department)
-    matrix_incident = filter_selected_department(incident, selected_department)
-    matrix_interlock = filter_selected_department(interlock, selected_department)
-    matrix_barrier = filter_selected_department(loaded.get("Barrier Audit"), selected_department)
-    matrix_failure = filter_selected_department(failure_data, selected_department)
-    matrix_audit = filter_selected_department(audit, selected_department)
+def s3_norm(value):
+    return normalize(str(value))
 
-    # ---- 1. PHA recommendation closure ----
-    pha_rec_actual = _matrix_status_pct(
-        matrix_rec,
-        [
-            "Status (Open/Close)",
-            "Status Open Close",
-            "Open/Close Status",
-            "Recommendation Status",
-            "Status",
-        ],
+
+def s3_sheet(name):
+    return s3_data.get(
+        name,
+        pd.DataFrame()
     )
 
-    # ---- 2. MOC closure compliance ----
-    moc_actual = _matrix_status_pct(
-        matrix_moc,
-        [
-            "Status (Open/Close)",
-            "Status (Open / Close)",
-            "Status",
-            "Current Status",
-            "MOC Status",
-        ],
+
+def s3_result(value=None, display=None):
+    if value is None:
+        return {
+            "value": None,
+            "display": "No records available"
+        }
+
+    if display is None:
+        display = str(value)
+
+    return {
+        "value": value,
+        "display": display
+    }
+
+
+def s3_percentage(numerator, denominator):
+    if denominator <= 0:
+        return s3_result()
+
+    percentage = (
+                         numerator / denominator
+                 ) * 100
+
+    return s3_result(
+        percentage,
+        f"{percentage:.1f}% ({numerator:g}/{denominator:g})"
     )
 
-    # ---- 3. Interlock bypass active count ----
-    interlock_active = _matrix_status_count(
-        matrix_interlock,
+
+def s3_status_percentage(
+        df,
+        status_aliases,
+        completed_values
+):
+    if df is None or df.empty:
+        return s3_result()
+
+    status_col = s3_col(
+        df,
+        status_aliases
+    )
+
+    if status_col is None:
+        return s3_result()
+
+    values = (
+        df[status_col]
+        .dropna()
+        .astype(str)
+        .str.strip()
+    )
+
+    values = values[values != ""]
+
+    if values.empty:
+        return s3_result()
+
+    completed_values = [
+        s3_norm(value)
+        for value in completed_values
+    ]
+
+    completed = sum(
+        s3_norm(value) in completed_values
+        for value in values
+    )
+
+    return s3_percentage(
+        completed,
+        len(values)
+    )
+
+
+def s3_numeric_sum(df, aliases):
+    if df is None or df.empty:
+        return None
+
+    column = s3_col(df, aliases)
+
+    if column is None:
+        return None
+
+    values = pd.to_numeric(
+        df[column],
+        errors="coerce"
+    )
+
+    if not values.notna().any():
+        return None
+
+    return float(values.sum())
+
+
+# ============================================================
+# 5. DEPARTMENT STANDARDIZATION
+#
+# Blast Furnace-1 / Blast Furnace-2 -> Blast Furnace
+# Coke Oven 1 / Coke Oven-1 / Coke Oven-2 -> Coke Oven
+#
+# Other departments retain their own names.
+# ============================================================
+
+def s3_department_key(value):
+    value = s3_clean(value)
+
+    if not value:
+        return ""
+
+        # Normalize case and remove punctuation/spaces
+    key = re.sub(
+        r"[^a-z0-9]",
+        "",
+        value.lower()
+    )
+
+    # Blast Furnace grouping
+    if re.fullmatch(
+            r"blastfurnace(?:1|2)?",
+            key
+    ):
+        return "blast furnace"
+
+        # Coke Oven grouping
+    if re.fullmatch(
+            r"cokeoven(?:1|2)?",
+            key
+    ):
+        return "coke oven"
+
+    return re.sub(
+        r"\s+",
+        " ",
+        value.lower().strip()
+    )
+
+
+def s3_department_display(value):
+    key = s3_department_key(value)
+
+    if key == "blast furnace":
+        return "Blast Furnace"
+
+    if key == "coke oven":
+        return "Coke Oven"
+
+        # Standardize capitalization for display.
+    return " ".join(
+        word.capitalize()
+        for word in str(value).strip().split()
+    )
+
+
+# ============================================================
+# 6. SPLIT MULTIPLE DEPARTMENTS IN ONE CELL
+#
+# Example:
+# "Coke Oven-2, Blast Furnace-2, Central Utility"
+#
+# Returns:
+# ["Coke Oven", "Blast Furnace", "Central Utility"]
+# ============================================================
+
+def s3_split_departments(value):
+    value = s3_clean(value)
+
+    if not value:
+        return []
+
+        # Split comma-separated department names.
+    parts = [
+        part.strip()
+        for part in value.split(",")
+        if part.strip()
+    ]
+
+    departments = []
+
+    for part in parts:
+
+        key = s3_department_key(part)
+
+        # Remove invalid values.
+        if key in [
+            "",
+            "all",
+            "all departments",
+            "nan",
+            "none",
+            "n/a"
+        ]:
+            continue
+
+        departments.append(
+            s3_department_display(part)
+        )
+
+    return departments
+
+
+# ============================================================
+# 7. GET DEPARTMENT COLUMN FOR EACH SHEET
+# ============================================================
+
+def s3_get_department_column(sheet_name, df):
+    if df is None or df.empty:
+        return None
+
+    aliases = S3_DEPARTMENT_COLUMNS.get(
+        sheet_name,
+        []
+    )
+
+    if not aliases:
+        return None
+
+    return s3_col(
+        df,
+        aliases
+    )
+
+
+# ============================================================
+# 8. BUILD UNIQUE DEPARTMENT LIST
+#
+# Uses only configured department columns.
+# Does not create a department named "All".
+# ============================================================
+
+def s3_get_departments(data):
+    departments = {}
+
+    for sheet_name, df in data.items():
+
+        if df is None or df.empty:
+            continue
+
+        dept_col = s3_get_department_column(
+            sheet_name,
+            df
+        )
+
+        if dept_col is None:
+            continue
+
+        for value in df[dept_col].dropna():
+
+            for dept in s3_split_departments(value):
+
+                key = s3_department_key(dept)
+
+                if key and key not in departments:
+                    departments[key] = dept
+
+                    # Fixed display names for grouped departments.
+
+    if "blast furnace" in departments:
+        departments["blast furnace"] = "Blast Furnace"
+
+    if "coke oven" in departments:
+        departments["coke oven"] = "Coke Oven"
+
+    return sorted(
+        departments.values(),
+        key=str.casefold
+    )
+
+
+# ============================================================
+# 9. FILTER DATA BY DEPARTMENT
+#
+# Handles:
+#   Blast Furnace-1
+#   Blast Furnace-2
+#   Coke Oven-1
+#   Coke Oven-2
+#
+# Also handles comma-separated department cells.
+# ============================================================
+
+def s3_filter_department(
+        df,
+        department,
+        sheet_name=None
+):
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    if department == "All Departments":
+        return df.copy()
+
+    if sheet_name is None:
+
+        # If sheet name is not supplied, find the
+        # department column using standard names.
+        dept_col = s3_col(
+            df,
+            [
+                "Department",
+                "Department Name",
+                "Dept"
+            ]
+        )
+
+    else:
+
+        dept_col = s3_get_department_column(
+            sheet_name,
+            df
+        )
+
+    if dept_col is None:
+        return pd.DataFrame()
+
+    selected_key = s3_department_key(
+        department
+    )
+
+    mask = df[dept_col].apply(
+        lambda value: any(
+            s3_department_key(dept) == selected_key
+            for dept in s3_split_departments(value)
+        )
+    )
+
+    return df[mask].copy()
+
+
+# ============================================================
+# 10. KPI 1 - PHA RECOMMENDATION CLOSURE
+# ============================================================
+
+def s3_kpi_1(department):
+    df = s3_filter_department(
+        s3_sheet("PHA RECOMENDATION"),
+        department,
+        "PHA RECOMENDATION"
+    )
+
+    return s3_status_percentage(
+        df,
+        ["Status"],
+        ["Close", "Closed", "Completed"]
+    )
+
+
+# ============================================================
+# 11. KPI 2 - MOC COMPLIANCE
+# ============================================================
+
+def s3_kpi_2(department):
+    df = s3_filter_department(
+        s3_sheet("MOC"),
+        department,
+        "MOC"
+    )
+
+    return s3_status_percentage(
+        df,
+        ["Status"],
+        ["Closed", "Completed"]
+    )
+
+
+# ============================================================
+# 12. KPI 3 - PSSR COMPLIANCE
+# ============================================================
+
+def s3_kpi_3(department):
+    df = s3_filter_department(
+        s3_sheet("PSSR"),
+        department,
+        "PSSR"
+    )
+
+    return s3_status_percentage(
+        df,
+        [
+            "Overdue/Pending/Completed",
+            "Status",
+            "PSSR Status"
+        ],
+        ["Completed"]
+    )
+
+
+# ============================================================
+# 13. KPI 4 - PSM CRITICAL EQUIPMENT / BARRIER INTEGRITY
+# ============================================================
+
+def s3_kpi_4(department):
+    df = s3_filter_department(
+        s3_sheet("Failure Data"),
+        department,
+        "Failure Data"
+    )
+
+    if df.empty:
+        return s3_result()
+
+    column = s3_col(
+        df,
+        ["PSM CE/Barrier"]
+    )
+
+    if column is None:
+        return s3_result()
+
+    values = df[column].apply(s3_clean)
+    values = values[values != ""]
+
+    if values.empty:
+        return s3_result()
+
+    count = len(values)
+
+    return s3_result(
+        count,
+        f"{count} PSM CE/Barrier failures"
+    )
+
+
+# ============================================================
+# 14. KPI 5 - SAFETY INTERLOCK / SIS BYPASS MANAGEMENT
+#
+# Interlock sheet:
+# Area
+# Interlock Description
+# Days Open
+# Present Status / Action Required
+# ============================================================
+
+def s3_kpi_5(department):
+    df = s3_filter_department(
+        s3_sheet("Interlock"),
+        department,
+        "Interlock"
+    )
+
+    if df.empty:
+        return s3_result()
+
+    status_col = s3_col(
+        df,
         [
             "Present Status / Action Required",
             "Present Status",
-            "Status / Action Required",
-            "Status",
-        ],
-    )
-
-    # ---- 4. Alarm bypass active count ----
-    # The current executive source does not load the Alarm tab, so do not
-    # substitute Interlock data. Show N/A unless an Alarm field exists.
-    alarm_active = None
-
-    # ---- 5. Bow-Tie barrier verification ----
-    barrier_assessed_col_m = find_col(
-        matrix_barrier,
-        ["Barrier Health (C4/C5) (Number) Assessed", "Assessed"]
-    )
-    barrier_unacceptable_col_m = find_col(
-        matrix_barrier,
-        [
-            "Barrier Health (C4/C5) (Number) Unacceptable",
-            "Unacceptable Barrier",
-            "Unacceptable",
+            "Action Required",
+            "Status"
         ]
     )
-    if barrier_assessed_col_m and barrier_unacceptable_col_m and not matrix_barrier.empty:
-        assessed_m = float(exec_num(matrix_barrier[barrier_assessed_col_m]).sum())
-        unacceptable_m = float(exec_num(matrix_barrier[barrier_unacceptable_col_m]).sum())
-        barrier_actual = ((assessed_m - unacceptable_m) / assessed_m * 100) if assessed_m else None
+
+    days_col = s3_col(
+        df,
+        ["Days Open", "Days Pending", "Open Days"]
+    )
+
+    if status_col is None:
+        return s3_result()
+
+    status_values = (
+        df[status_col]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+    )
+
+    bypass_mask = status_values.str.contains(
+        r"\bbypassed\b",
+        case=False,
+        na=False
+    )
+
+    if days_col is not None:
+
+        days_open = pd.to_numeric(
+            df[days_col],
+            errors="coerce"
+        )
+
+        active_mask = (
+                bypass_mask
+                & (
+                        days_open.gt(0)
+                        | days_open.isna()
+                )
+        )
+
     else:
-        barrier_actual = None
 
-    # ---- 6. PSM training completion ----
-    training_actual = None
-    if not matrix_training.empty:
-        tr_total_cols_m = [
-            find_col(matrix_training, ["Total Employees (L08 & Above)"]),
-            find_col(matrix_training, ["Total Employees (Below L08)"]),
+        active_mask = bypass_mask
 
-        ]
-        tr_done_cols_m = [
-            find_col(matrix_training, ["Completed Training (L08 & Above)"]),
-            find_col(matrix_training, ["Completed Training (Below L08)"]),
+    active_rows = df[active_mask].copy()
 
-        ]
-        if all(tr_total_cols_m) and all(tr_done_cols_m):
-            total_people_m = sum(float(exec_num(matrix_training[c]).sum()) for c in tr_total_cols_m)
-            done_people_m = sum(float(exec_num(matrix_training[c]).sum()) for c in tr_done_cols_m)
-            training_actual = (done_people_m / total_people_m * 100) if total_people_m else None
+    count = len(active_rows)
 
-    # ---- 7. PSM audit observation closure ----
-    audit_actual = None
-    if not matrix_audit.empty:
-        audit_status_col_m = find_col(
-            matrix_audit,
-            [
-                "Status",
-                "Observation Status",
-                "Action Status",
-                "Closure Status",
-                "Compliance Status",
-            ],
+    if count == 0:
+        return s3_result(
+            0,
+            "0 active safety interlocks"
         )
-        if audit_status_col_m:
-            audit_actual = _matrix_status_pct(
-                matrix_audit,
-                ["Status", "Observation Status", "Action Status", "Closure Status", "Compliance Status"],
+
+    if days_col is not None:
+
+        total_days = pd.to_numeric(
+            active_rows[days_col],
+            errors="coerce"
+        ).fillna(0).sum()
+
+        display = (
+            f"{count} active bypass(es) "
+            f"({total_days:g} total days open)"
+        )
+
+    else:
+
+        display = (
+            f"{count} active safety interlock bypass(es)"
+        )
+
+    return s3_result(
+        count,
+        display
+    )
+
+
+# ============================================================
+# 15. KPI 6 - ALARM MANAGEMENT COMPLIANCE
+#
+# Selected department:
+#   Submitted          = 100%
+#   Partially Submitted = 50%
+#   Blank/Not Submitted = 0%
+#
+# Plant-wide:
+#   Average of all department scores.
+# ============================================================
+
+def s3_kpi_6(department, expected_departments):
+    df = s3_sheet("Interlock Bypass")
+
+    if df is None or df.empty:
+        return s3_result()
+
+    dept_col = s3_get_department_column(
+        "Interlock Bypass",
+        df
+    )
+
+    status_col = s3_col(
+        df,
+        [
+            "Status",
+            "Submission Status",
+            "Alarm Management Status"
+        ]
+    )
+
+    if dept_col is None or status_col is None:
+        return s3_result()
+
+    df = df.copy()
+
+    df["_s3_dept_key"] = df[dept_col].apply(
+        lambda value: [
+            s3_department_key(dept)
+            for dept in s3_split_departments(value)
+        ]
+    )
+
+    df["_s3_status"] = (
+        df[status_col]
+        .fillna("")
+        .astype(str)
+        .apply(s3_norm)
+    )
+
+    def get_department_score(dept_name):
+
+        dept_key = s3_department_key(
+            dept_name
+        )
+
+        rows = df[
+            df["_s3_dept_key"].apply(
+                lambda keys: dept_key in keys
             )
-        else:
-            # Fall back to the same audit-date logic already used above.
-            audit_date_col_m = find_col(matrix_audit, ["Audit Date", "Last Audit Date", "Date"])
-            if audit_date_col_m:
-                dates_m = pd.to_datetime(matrix_audit[audit_date_col_m], errors="coerce")
-                audit_actual = (dates_m.notna().sum() / len(matrix_audit) * 100) if len(matrix_audit) else None
+        ]
 
-    # ---- 8. Process Safety Incidents ----
-    incident_actual = len(matrix_incident) if matrix_incident is not None and not matrix_incident.empty else 0
+        if rows.empty:
+            return 0, "Not submitted"
 
-    # ---- 9. Major equipment failure events ----
-    failure_actual = len(matrix_failure) if matrix_failure is not None and not matrix_failure.empty else 0
+        statuses = rows["_s3_status"].tolist()
 
+        completed_values = [
+            "completed",
+            "submitted",
+            "complete",
+            "done"
+        ]
 
-    # ---- 10–14: derive only where the incident source has an explicit field ----
-    def _incident_event_count(df, candidates):
-        if df is None or df.empty:
-            return None
-        col = find_col(df, candidates)
-        if not col:
-            return None
+        partial_values = [
+            "partially submitted",
+            "partially completed",
+            "partial",
+            "partially submit"
+        ]
 
-        s = df[col].fillna("").astype(str).str.strip().str.lower()
+        if any(
+                value in completed_values
+                for value in statuses
+        ):
+            return 100, "Submitted"
 
-        # Numeric event-count fields
-        numeric = pd.to_numeric(s.str.replace(",", "", regex=False), errors="coerce")
-        if numeric.notna().any():
-            return int(numeric.fillna(0).sum())
+        if any(
+                value in partial_values
+                for value in statuses
+        ):
+            return 50, "Partially submitted"
 
-        return int(
-            s.str.fullmatch(
-                r"yes|y|true|1|occurred|applicable",
-                case=False,
-                na=False,
-            ).sum()
+        return 0, "Not submitted"
+
+        # Selected department
+
+    if department != "All Departments":
+        score, status_text = get_department_score(
+            department
         )
 
+        return s3_result(
+            score,
+            f"{score:.1f}% ({status_text})"
+        )
 
-    loss_containment_actual = _incident_event_count(
-        matrix_incident,
-        [
-            "Loss of Containment",
-            "Loss of containment event",
-            "LOC",
-            "Containment Loss",
-        ],
+        # All departments
+
+    if not expected_departments:
+        return s3_result()
+
+    scores = []
+
+    submitted_count = 0
+    partial_count = 0
+    not_submitted_count = 0
+
+    for dept in expected_departments:
+
+        score, status_text = get_department_score(
+            dept
+        )
+
+        scores.append(score)
+
+        if score == 100:
+            submitted_count += 1
+
+        elif score == 50:
+            partial_count += 1
+
+        else:
+            not_submitted_count += 1
+
+    total = len(scores)
+
+    if total == 0:
+        return s3_result()
+
+    average = sum(scores) / total
+
+    display = (
+        f"{average:.1f}% "
+        f"({submitted_count} submitted, "
+        f"{partial_count} partially submitted, "
+        f"{not_submitted_count} not submitted / "
+        f"{total} departments)"
     )
 
-    fire_explosion_actual = _incident_event_count(
-        matrix_incident,
-        [
-            "Fire / Explosion",
-            "Fire/Explosion",
-            "Fire Explosion",
-            "Fire",
-            "Explosion",
-        ],
+    return s3_result(
+        average,
+        display
     )
 
-    environmental_actual = _incident_event_count(
-        matrix_incident,
-        [
-            "Environmental Release",
-            "Environmental release event",
-            "Environment Release",
-            "Release to Environment",
-        ],
+
+# ============================================================
+# 16. KPI 7 - SAFE OPERATING LIMIT COMPLIANCE
+# ============================================================
+
+def s3_kpi_7(department):
+    df = s3_filter_department(
+        s3_sheet("SOC-SOL Deviation"),
+        department,
+        "SOC-SOL Deviation"
     )
 
-    repeat_incident_actual = _incident_event_count(
-        matrix_incident,
-        [
-            "Repeat Incident",
-            "Repeat Incidents",
-            "Repeat",
-        ],
+    total = s3_numeric_sum(
+        df,
+        ["SOL Deviation"]
     )
 
-    production_loss_actual = _incident_event_count(
-        matrix_incident,
-        [
-            "Production Loss due to PSM Incident",
-            "Production Loss",
-            "Production Loss (MT)",
-            "Production Loss Due to Incident",
-        ],
+    if total is None:
+        return s3_result()
+
+    return s3_result(
+        total,
+        f"{total:g} SOL deviation records"
     )
 
-    matrix_rows = [
-        (
-            1,
-            "PHA recommendation closure",
-            ">95%",
-            pha_rec_actual,
-            "pct",
-            "Monthly",
-        ),
-        (
-            2,
-            "MOC closure compliance",
-            "100%",
-            moc_actual,
-            "pct",
-            "Monthly",
-        ),
-        (
-            3,
-            "Interlock bypass active count",
-            "0",
-            interlock_active,
-            "zero",
-            "Weekly",
-        ),
-        (
-            4,
-            "Alarm bypass active count",
-            "0",
-            alarm_active,
-            "zero",
-            "Weekly",
-        ),
-        (
-            5,
-            "Bow-Tie barrier verification",
-            "100%",
-            barrier_actual,
-            "pct",
-            "Monthly",
-        ),
-        (
-            6,
-            "PSM training completion (On Roll employee L08 and above)",
-            ">95%",
-            training_actual,
-            "pct",
-            "Monthly",
-        ),
-        (
-            7,
-            "PSM audit observation closure",
-            ">95%",
-            audit_actual,
-            "pct",
-            "Monthly",
-        ),
-        (
-            8,
-            "Process Safety Incidents",
-            "0",
-            incident_actual,
-            "zero",
-            "Monthly",
-        ),
-        (
-            9,
-            "Major equipment failure events",
-            "0",
-            failure_actual,
-            "zero",
-            "Monthly",
-        ),
-        (
-            10,
-            "Loss of containment events",
-            "0",
-            loss_containment_actual,
-            "zero",
-            "Monthly",
-        ),
-        (
-            11,
-            "Fire / explosion events",
-            "0",
-            fire_explosion_actual,
-            "zero",
-            "Monthly",
-        ),
-        (
-            12,
-            "Environmental release events",
-            "0",
-            environmental_actual,
-            "zero",
-            "Monthly",
-        ),
-        (
-            13,
-            "Repeat incidents",
-            "0",
-            repeat_incident_actual,
-            "zero",
-            "Monthly",
-        ),
-        (
-            14,
-            "Production loss due to PSM incident",
-            "0",
-            production_loss_actual,
-            "zero",
-            "Monthly",
-        ),
+
+# ============================================================
+# 17. KPI 8 - PSM COMPETENCY & TRAINING
+# ============================================================
+
+def s3_kpi_8(department):
+    df = s3_filter_department(
+        s3_sheet("TRAINING"),
+        department,
+        "TRAINING"
+    )
+
+    if df.empty:
+        return s3_result()
+
+    columns = [
+        s3_col(df, ["Total Employees (L08 & Above)"]),
+        s3_col(df, ["Total Employees (Below L08)"]),
+        s3_col(df, ["Completed Training (L08 & Above)"]),
+        s3_col(df, ["Completed Training (Below L08)"])
     ]
 
+    if any(col is None for col in columns):
+        return s3_result()
 
-    def _matrix_display(actual, kind):
-        # Display unavailable/N/A actual values as 0 without changing
-        # the existing matrix format, layout, CSS, or table structure.
-        if actual is None:
-            actual = 0.0
+    total_l08 = pd.to_numeric(
+        df[columns[0]], errors="coerce"
+    ).sum()
 
-        if kind == "pct":
-            status, cls = _matrix_zero_or_pct(actual, "pct")
-            return f"{actual:.1f}%", status, cls
+    total_below = pd.to_numeric(
+        df[columns[1]], errors="coerce"
+    ).sum()
 
-        status, cls = _matrix_zero_or_pct(actual, "zero")
-        if isinstance(actual, float) and actual.is_integer():
-            actual = int(actual)
-        return f"{actual:,}", status, cls
+    completed_l08 = pd.to_numeric(
+        df[columns[2]], errors="coerce"
+    ).sum()
+
+    completed_below = pd.to_numeric(
+        df[columns[3]], errors="coerce"
+    ).sum()
+
+    total = total_l08 + total_below
+    completed = completed_l08 + completed_below
+
+    if total <= 0:
+        return s3_result()
+
+    percentage = completed / total * 100
+
+    return s3_result(
+        percentage,
+        f"{percentage:.1f}%"
+    )
 
 
-    matrix_html = """
-        <!DOCTYPE html>
-        <html>
-        <head>
-        <meta charset="utf-8">
-        <style>
-        html, body { margin:0; padding:0; background:transparent; font-family:Arial, Helvetica, sans-serif; }
-        .psm-matrix-wrap{background:#ffffff;border:1px solid #cbdce8;border-radius:10px;padding:10px 10px 8px 10px;margin:0;box-shadow:0 2px 8px rgba(15,60,90,.06);box-sizing:border-box;height:500px;}
-        .psm-matrix-head{
+# ============================================================
+# 18. KPI 9 - JSAP AUDIT OBSERVATION CLOSURE
+# ============================================================
+
+def s3_kpi_9(department):
+    df = s3_filter_department(
+        s3_sheet("JSAP Audit Compliance"),
+        department,
+        "JSAP Audit Compliance"
+    )
+
+    if df.empty:
+        return s3_result()
+
+    column = s3_col(
+        df,
+        ["Compliance"]
+    )
+
+    if column is None:
+        return s3_result()
+
+    values = (
+        df[column]
+        .dropna()
+        .astype(str)
+        .str.strip()
+    )
+
+    true_values = ["true", "yes", "1"]
+    false_values = ["false", "no", "0"]
+
+    valid = [
+        value
+        for value in values
+        if s3_norm(value) in (
+                true_values + false_values
+        )
+    ]
+
+    if not valid:
+        return s3_result()
+
+    compliant = sum(
+        s3_norm(value) in true_values
+        for value in valid
+    )
+
+    return s3_percentage(
+        compliant,
+        len(valid)
+    )
+
+
+# ============================================================
+# 19. KPI 10 - C4/C5 BARRIER AUDIT
+# ============================================================
+
+def s3_kpi_10(department):
+    df = s3_filter_department(
+        s3_sheet("Barrier Audit"),
+        department,
+        "Barrier Audit"
+    )
+
+    if df.empty:
+        return s3_result()
+
+    plan_col = s3_col(
+        df,
+        ["Barrier Audit Conducted (Plan)"]
+    )
+
+    actual_col = s3_col(
+        df,
+        ["Barrier Audit Conducted (Actual)"]
+    )
+
+    if plan_col is None or actual_col is None:
+        return s3_result()
+
+    planned = pd.to_numeric(
+        df[plan_col],
+        errors="coerce"
+    ).sum()
+
+    actual = pd.to_numeric(
+        df[actual_col],
+        errors="coerce"
+    ).sum()
+
+    return s3_percentage(
+        actual,
+        planned
+    )
+
+
+# ============================================================
+# 20. KPI 11 - PROCESS SAFETY INCIDENTS
+# Serious Process Incident + Process Incident
+# ============================================================
+
+def s3_kpi_11(department):
+    df = s3_filter_department(
+        s3_sheet("PSI"),
+        department,
+        "PSI"
+    )
+
+    if df.empty:
+        return s3_result()
+
+    column = s3_col(
+        df,
+        ["Incident Classification"]
+    )
+
+    if column is None:
+        return s3_result()
+
+    values = (
+        df[column]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+    )
+
+    if not values.ne("").any():
+        return s3_result()
+
+    count = int(
+        values.apply(
+            lambda value: s3_norm(value) in [
+                "serious process incident",
+                "process incident"
+            ]
+        ).sum()
+    )
+
+    return s3_result(
+        count,
+        f"{count} incidents"
+    )
+
+
+# ============================================================
+# 21. KPI 12 - PROCESS SAFETY NEAR MISSES
+# ============================================================
+
+def s3_kpi_12(department):
+    df = s3_filter_department(
+        s3_sheet("PSI"),
+        department,
+        "PSI"
+    )
+
+    if df.empty:
+        return s3_result()
+
+    column = s3_col(
+        df,
+        ["Incident Classification"]
+    )
+
+    if column is None:
+        return s3_result()
+
+    values = (
+        df[column]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+    )
+
+    if not values.ne("").any():
+        return s3_result()
+
+    count = int(
+        values.apply(
+            lambda value: s3_norm(value) in [
+                "near miss",
+                "near-miss",
+                "nearmiss"
+            ]
+        ).sum()
+    )
+
+    return s3_result(
+        count,
+        f"{count} near misses"
+    )
+
+
+# ============================================================
+# 22. KPI 13 - INCIDENT INVESTIGATION
+# ============================================================
+
+def s3_kpi_13(department):
+    df = s3_filter_department(
+        s3_sheet("PSI"),
+        department,
+        "PSI"
+    )
+
+    return s3_status_percentage(
+        df,
+        ["Investigation status"],
+        ["Completed", "Closed"]
+    )
+
+
+# ============================================================
+# 23. KPI 14 - UNPLANNED SHUTDOWNS
+# Source sheet and column not yet specified.
+# ============================================================
+
+def s3_kpi_14(department):
+    return s3_result()
+
+
+# ============================================================
+# 24. CALCULATE ALL KPIs
+# ============================================================
+
+def s3_calculate_all(department, departments):
+    functions = [
+        s3_kpi_1,
+        s3_kpi_2,
+        s3_kpi_3,
+        s3_kpi_4,
+        s3_kpi_5,
+        lambda dept: s3_kpi_6(dept, departments),
+        s3_kpi_7,
+        s3_kpi_8,
+        s3_kpi_9,
+        s3_kpi_10,
+        s3_kpi_11,
+        s3_kpi_12,
+        s3_kpi_13,
+        s3_kpi_14
+    ]
+
+    results = []
+
+    for definition, function in zip(
+            S3_KPIS,
+            functions
+    ):
+
+        try:
+            result = function(department)
+
+        except Exception:
+            result = s3_result()
+
+        results.append({
+            "name": definition[0],
+            "target": definition[1],
+            "frequency": definition[2],
+            "type": definition[3],
+            "target_value": definition[4],
+            "value": result["value"],
+            "display": result["display"]
+        })
+
+    return results
+
+
+# ============================================================
+# 25. OVERALL PSM IMPLEMENTATION HEALTH
+# ============================================================
+
+def s3_health_score(results):
+    scores = []
+
+    for item in results:
+
+        value = item["value"]
+
+        if value is None:
+            continue
+
+        if item["type"] == "percentage":
+
+            target = item["target_value"]
+
+            if target <= 0:
+                continue
+
+            score = min(
+                max(value / target * 100, 0),
+                100
+            )
+
+        elif item["type"] == "zero":
+
+            score = 100 if value <= 0 else 0
+
+        else:
+            continue
+
+        scores.append(score)
+
+    if not scores:
+        return None, 0
+
+    return sum(scores) / len(scores), len(scores)
+
+
+def s3_health_color(score):
+    if score is None:
+        return "#64748b"
+
+    if score < 30:
+        return "#dc2626"
+
+    if score < 60:
+        return "#f97316"
+
+    if score < 80:
+        return "#eab308"
+
+    return "#16a34a"
+
+
+# ============================================================
+
+# ============================================================
+# OVERALL PLANT PSM HEALTH - SHARED SECTION 3 CALCULATION
+# ============================================================
+
+s3_departments = s3_get_departments(s3_data)
+
+# Management Attention section removed as requested.
+
+# ============================================================
+# 26. CSS
+# ============================================================
+
+s3_css = """ 
+<style> 
+
+.s3-title {
+    width:100%;
+    box-sizing:border-box;
+    padding:9px 12px;
+    background:#20578f;
+    color:#ffffff;
+    font-size:13px;
+    font-weight:900;
+    line-height:1.2;
+    border-radius:7px;
+    margin-bottom:8px;
+} 
+
+.s3-health-row {
+    width:100%;
+    min-height:38px;
+    display:flex;
+    justify-content:flex-end;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:5px;
+    padding:2px 8px;
+    margin:0;
+    box-sizing:border-box;
+} 
+
+.s3-health-label { 
+    color:#071b55; 
+    font-size:13px; 
+    font-weight:850; 
+} 
+
+.s3-health-value { 
+    font-size:19px; 
+    font-weight:950; 
+} 
+
+.s3-table-wrap {
+    width:100%;
+    height:520px;
+    max-height:520px;
+    overflow-y:auto;
+    overflow-x:auto;
+    border:1px solid #8fb4d5;
+    border-radius:4px;
+    box-sizing:border-box;
+}
+
+/* Keep the column headings visible while scrolling through KPI rows */
+.s3-table thead th {
+    position:sticky;
+    top:0;
+    z-index:5;
+} 
+
+.s3-table { 
+    width:100%; 
+    border-collapse:collapse; 
+    table-layout:fixed; 
+    color:#10234c; 
+    font-size:13px; 
+} 
+
+.s3-table .col-sno { 
+    width:7%; 
+} 
+
+.s3-table .col-indicator { 
+    width:40%; 
+} 
+
+.s3-table .col-target { 
+    width:16%; 
+} 
+
+.s3-table .col-actual { 
+    width:17%; 
+} 
+
+.s3-table .col-frequency { 
+    width:20%; 
+} 
+
+.s3-table thead th { 
+    background:#c8e2f8; 
+    color:#102b60; 
+    border:1px solid #9abbd8; 
+    padding:10px 8px; 
+    font-size:14px; 
+    font-weight:900; 
+    text-align:center; 
+    vertical-align:middle; 
+    line-height:1.2; 
+} 
+
+.s3-table tbody td { 
+    border:1px solid #a9c4dc; 
+    padding:8px 9px; 
+    height:36px; 
+    line-height:1.25; 
+    vertical-align:middle; 
+    font-size:13px; 
+} 
+
+.s3-table tbody tr:nth-child(odd) td { 
+    background:#ffffff; 
+} 
+
+.s3-table tbody tr:nth-child(even) td { 
+    background:#f1f8fd; 
+} 
+
+.s3-table tbody td:nth-child(1) { 
+    text-align:center; 
+    font-weight:600; 
+} 
+
+.s3-table tbody td:nth-child(2) { 
+    text-align:left; 
+    font-weight:750; 
+} 
+
+.s3-table tbody td:nth-child(3), 
+.s3-table tbody td:nth-child(4), 
+.s3-table tbody td:nth-child(5) { 
+    text-align:center; 
+} 
+
+.s3-actual-value { 
+    color:#102b60; 
+    font-weight:850; 
+} 
+
+.s3-no-records { 
+    color:#858585; 
+    font-size:12px; 
+    font-weight:750; 
+    font-style:italic; 
+} 
+
+@media(max-width:1000px) { 
+
+    .s3-title { 
+        font-size:18px; 
+    } 
+
+    .s3-table { 
+        min-width:900px; 
+    } 
+
+} 
+
+</style> 
+"""
+
+st.html(s3_css)
+
+# ============================================================
+# Keep the original side-by-side layout shown in the reference image.
+section3_column, section4_column = st.columns(2, gap="small")
+SECTION_PANEL_HEIGHT = 730  # Equal height for both executive panels
+
+# 27. RENDER SECTION 3
+# ============================================================
+
+with section3_column, st.container(border=True):
+    # SECTION TITLE
+
+    st.html(""" 
+        <div class="s3-title"> 
+            PSM LEADING VS LAGGING INDICATORS MATRIX 
+        </div> 
+    """)
+    st.html('<div style="height:4px;"></div>')
+
+    # Filter stays below the blue title on the left.
+    # Overall health is aligned on the same row at the right.
+    filter_widget, health_widget = st.columns(
+        [0.42, 0.58],
+        vertical_alignment="center"
+    )
+
+    with filter_widget:
+        s3_selected_department = st.selectbox(
+            "Department",
+            options=["All Departments"] + s3_departments,
+            index=0,
+            key="s3_department_filter",
+            label_visibility="collapsed"
+        )
+
+    # CALCULATE KPIs
+    s3_results = s3_calculate_all(
+        s3_selected_department,
+        s3_departments
+    )
+
+    # OVERALL HEALTH SCORE
+    health, available_count = s3_health_score(s3_results)
+    health_colour = s3_health_color(health)
+
+    if health is None:
+        health_display = "No records available"
+    else:
+        health_display = f"{health:.1f}%"
+
+    with health_widget:
+        st.html(f"""
+            <div class="s3-health-row">
+                <span class="s3-health-label">
+                    Overall PSM Implementation Health:
+                </span>
+                <span class="s3-health-value"
+                      style="color:{health_colour};">
+                    {html.escape(health_display)}
+                </span>
+            </div>
+        """)
+
+    # BUILD TABLE ROWS
+
+    table_rows = ""
+
+    for index, item in enumerate(
+            s3_results,
+            start=1
+    ):
+
+        if item["value"] is None:
+
+            actual_html = (
+                '<span class="s3-no-records">'
+                'No records available'
+                '</span>'
+            )
+
+        else:
+
+            actual_html = (
+                    '<span class="s3-actual-value">'
+                    + html.escape(item["display"])
+                    + '</span>'
+            )
+
+        table_rows += f""" 
+        <tr> 
+
+            <td>{index}</td> 
+
+            <td>{html.escape(item["name"])}</td> 
+
+            <td>{html.escape(item["target"])}</td> 
+
+            <td>{actual_html}</td> 
+
+            <td>{html.escape(item["frequency"])}</td> 
+
+        </tr> 
+        """
+
+        # TABLE
+
+    st.html(f""" 
+    <div class="s3-table-wrap"> 
+
+        <table class="s3-table"> 
+
+            <colgroup> 
+                <col class="col-sno"> 
+                <col class="col-indicator"> 
+                <col class="col-target"> 
+                <col class="col-actual"> 
+                <col class="col-frequency"> 
+            </colgroup> 
+
+            <thead> 
+                <tr> 
+                    <th>Sl. No.</th> 
+                    <th style="text-align:left;"> 
+                        PSM Indicator / KPI 
+                    </th> 
+                    <th>Target</th> 
+                    <th>Actual</th> 
+                    <th>Review Frequency</th> 
+                </tr> 
+            </thead> 
+
+            <tbody> 
+                {table_rows} 
+            </tbody> 
+
+        </table> 
+
+    </div> 
+    """)
+
+    st.html('<div style="height:10px;"></div>')
+
+# ============================================================
+# END OF SECTION 3
+# ============================================================
+
+# ============================================================
+# SECTION 4 - DEPARTMENT-WISE PSM HEALTH PERFORMANCE
+# Uses Section 3 KPI calculations and health formula
+# ============================================================
+
+import html
+
+
+# ============================================================
+# 1. CALCULATE DEPARTMENT-WISE PSM HEALTH
+# ============================================================
+
+def s4_calculate_department_health():
+    department_scores = []
+    calculation_errors = []
+
+    if not s3_departments:
+        return department_scores, calculation_errors
+
+    for department in s3_departments:
+
+        try:
+
+            # Reuse Section 3 KPI calculation
+            department_results = s3_calculate_all(
+                department,
+                s3_departments
+            )
+
+            # Reuse Section 3 health calculation
+            health, available_count = s3_health_score(
+                department_results
+            )
+
+            if health is None:
+                continue
+
+            department_scores.append({
+                "department": department,
+                "health": float(health),
+                "available_kpis": available_count
+            })
+
+        except Exception as error:
+
+            calculation_errors.append(
+                f"{department}: {str(error)}"
+            )
+
+            # Highest score first
+    department_scores.sort(
+        key=lambda x: x["health"],
+        reverse=True
+    )
+
+    return department_scores, calculation_errors
+
+
+# ============================================================
+# 2. BAR COLOUR CONFIGURATION
+# ============================================================
+
+def s4_bar_color(score):
+    if score >= 75:
+        return "#63a51f"   # Green
+    elif score >= 50:
+        return "#e9ad24"   # Yellow
+    return "#ed7b24"       # Orange
+
+# ============================================================
+# 3. DEPARTMENT LABEL FORMATTING
+# ============================================================
+
+def s4_department_label(value):
+    """Return display-friendly labels without changing department keys."""
+
+    normalized = normalize(value)
+
+    abbreviation_labels = {
+        "rmhs": "RMHS",
+        "dri": "DRI",
+        "crm": "CRM",
+        "sms 1": "SMS-1",
+        "sms 2": "SMS-2",
+        "wrm": "WRM",
+        "cpp": "CPP",
+        "csp": "CSP",
+    }
+
+    if normalized in abbreviation_labels:
+        return abbreviation_labels[normalized]
+
+        # Preserve the established display names for other departments.
+    return str(value).strip()
+
+
+# ============================================================
+# 4. BUILD DEPARTMENT-WISE HTML BAR GRAPH
+# ============================================================
+
+def s4_build_bar_chart(department_scores):
+    if not department_scores:
+        return """
+        <div class="s4-no-data">
+            Department-wise performance data unavailable
+        </div>
+        """
+
+    progress_rows = ""
+
+    for item in department_scores:
+        department = html.escape(
+            s4_department_label(item["department"])
+        )
+        score = max(0, min(float(item["health"]), 100))
+        available_kpis = int(item.get("available_kpis", 0) or 0)
+        color = s4_bar_color(score)
+
+        progress_rows += f"""
+        <div class="s4-progress-card">
+            <div class="s4-progress-heading">
+                <span class="s4-progress-name">{department}</span>
+                <span class="s4-progress-value" style="color:{color};">
+                    {score:.0f}%
+                </span>
+            </div>
+            <div class="s4-progress-track">
+                <div class="s4-progress-fill"
+                     style="width:{score:.2f}%; background:{color};">
+                </div>
+            </div>
+            <div class="s4-progress-meta">
+                {available_kpis} KPI records
+            </div>
+        </div>
+        """
+
+    return f"""
+    <div class="s4-progress-list">
+        {progress_rows}
+    </div>
+    """
+
+
+# ============================================================
+# 4. SECTION 4 CSS
+# ============================================================
+
+s4_html = """ 
+<style>
+.s4-section {
+    width:100%;
+    box-sizing:border-box;
+    padding:14px;
+    border:1px solid #d0dce9;
+    border-radius:12px;
+    background:#ffffff;
+}
+
+.s4-title {
+    width:100%;
+    box-sizing:border-box;
+    padding:9px 12px;
+    margin-bottom:8px;
+    border-radius:7px;
+    background:#20578f;
+    color:#ffffff;
+    font-size:13px;
+    font-weight:900;
+    line-height:1.2;
+}
+
+/* Horizontal progress-bar rows matching the supplied reference */
+.s4-progress-list {
+    width:100%;
+    height:580px;
+    min-height:580px;
+    max-height:580px;
+    display:block;
+    overflow-y:auto;
+    overflow-x:hidden;
+    box-sizing:border-box;
+    padding:2px 2px 4px 2px;
+}
+
+/* Keep the original card size; do not compress all departments */
+
+.s4-progress-list::-webkit-scrollbar {
+    width:6px;
+}
+.s4-progress-list::-webkit-scrollbar-track {
+    background:#eef3f7;
+    border-radius:6px;
+}
+.s4-progress-list::-webkit-scrollbar-thumb {
+    background:#b9c8d5;
+    border-radius:6px;
+}
+
+.s4-progress-card {
+    width:100%;
+    height:52px;
+    min-height:52px;
+    box-sizing:border-box;
+    margin:0 0 6px 0;
+    padding:8px 9px 6px 9px;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    border:1px solid #dce5ed;
+    border-radius:8px;
+    background:#f7fafc;
+}
+
+.s4-progress-heading {
     display:flex;
     align-items:center;
     justify-content:space-between;
-    background:#07518b;
-    color:#ffffff;
-    border-radius:7px;
-    padding:9px 12px;
-    margin-bottom:8px;
-    font-size:12px;
-    font-weight:950;
-    letter-spacing:.2px;
+    gap:10px;
+    margin-bottom:7px;
+    color:#173b60;
+    font-size:10px;
+    font-weight:800;
+    line-height:1.2;
 }
-        .psm-matrix-sub{color:#5f7385;font-size:9px;margin:3px 2px 8px 2px;}
-        .psm-matrix-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9px;color:#173f70;}
-        .psm-matrix-table th{background:#07518b;color:#ffffff;font-weight:950;text-align:left;padding:7px 6px;border:1px solid #07518b;}
-        .psm-matrix-table td{background:#ffffff;padding:6px;border:1px solid #d3dee6;vertical-align:middle;}
-        .psm-matrix-table th:nth-child(1),.psm-matrix-table td:nth-child(1){width:5%;text-align:center;}
-        .psm-matrix-table th:nth-child(2),.psm-matrix-table td:nth-child(2){width:34%;}
-        .psm-matrix-table th:nth-child(3),.psm-matrix-table td:nth-child(3){width:12%;}
-        .psm-matrix-table th:nth-child(4),.psm-matrix-table td:nth-child(4){width:13%;}
-        .psm-matrix-table th:nth-child(5),.psm-matrix-table td:nth-child(5){width:16%;}
-        .psm-matrix-table th:nth-child(6),.psm-matrix-table td:nth-child(6){width:20%;}
-        .matrix-ok{color:#159447;font-weight:900;}
-        .matrix-watch{color:#e5a400;font-weight:900;}
-        .matrix-critical{color:#d71920;font-weight:900;}
-        .matrix-na{color:#8a99a8;font-weight:800;}
-        .matrix-note{font-size:8px;color:#738595;margin-top:6px;}
-        </style>
-        </head>
-        <body>
-        <div class="psm-matrix-wrap">
-            <div class="psm-matrix-head">
-                <span>PSM LEADING vs LAGGING INDICATORS MATRIX</span>
 
-            </div>
-            <table class="psm-matrix-table">
-                <thead>
-                    <tr>
-                        <th>SL NO</th>
-                        <th>KPI</th>
-                        <th>TARGET</th>
-                        <th>ACTUAL</th>
-                        <th>STATUS</th>
-                        <th>REVIEW FREQUENCY</th>
-                    </tr>
-                </thead>
-                <tbody>
-        """
+.s4-progress-name {
+    min-width:0;
+    overflow-wrap:anywhere;
+}
 
-    for sno, kpi, target, actual, kind, frequency in matrix_rows:
-        actual_text, status_text, status_cls = _matrix_display(actual, kind)
-        matrix_html += f"""
-                    <tr>
-                        <td>{sno}</td>
-                        <td>{kpi}</td>
-                        <td>{target}</td>
-                        <td class="{status_cls}"><b>{actual_text}</b></td>
-                        <td class="{status_cls}">{status_text}</td>
-                        <td>{frequency}</td>
-                    </tr>
-        """
+.s4-progress-value {
+    flex:0 0 auto;
+    font-size:10px;
+    font-weight:900;
+    white-space:nowrap;
+}
 
-    matrix_html += """
-                </tbody>
-            </table>
-            <div class="matrix-note">
-                Actual values follow the Executive Department filter. Unavailable/N/A source values are displayed as 0.
-            </div>
-        </div>
-        </body>
-        </html>
-        """
+.s4-progress-track {
+    width:100%;
+    height:8px;
+    overflow:hidden;
+    border-radius:10px;
+    background:#e5ebf0;
+    box-shadow:inset 0 1px 2px rgba(30,50,70,.08);
+}
 
-    matrix_html = matrix_html.replace("__DEPARTMENT__", str(selected_department))
+.s4-progress-fill {
+    height:100%;
+    border-radius:10px;
+    transition:width .3s ease;
+}
 
-    # Render the matrix as a real HTML document so table tags are not shown as text.
-    components.html(
-        matrix_html,
-        height=500,
-        scrolling=False
-    )
+.s4-progress-meta {
+    margin-top:4px;
+    color:#8493a1;
+    font-size:7px;
+    line-height:1;
+}
 
-# ============================================================
-
-# DEPARTMENT-WISE KPI & DATA PERFORMANCE RANKING
-# ============================================================
-# Ranking is based directly on the 14 KPIs in the approved matrix.
-# The matrix provides targets, but does not provide KPI weights.
-# Therefore available KPIs are equally weighted.
-# Missing source data is N/A and is NOT treated as 100%.
-# ============================================================
-
-st.markdown("""
-<style>
-.psm-rank-wrap{
-    background:#fff;
-    border:1px solid #cbdce8;
-    border-radius:10px !important;
-    padding:10px;
-    margin:8px 0 10px;
-    box-shadow:0 2px 8px rgba(15,60,90,.06);
-    overflow:hidden !important;
+.s4-no-data {
+    width:100%;
+    min-height:160px;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    text-align:center;
+    color:#64748b;
+    background:#fafdff;
+    border:1px solid #dce8f5;
+    border-radius:8px;
+    padding:15px;
     box-sizing:border-box;
 }
-.psm-rank-wrap iframe,
-.psm-rank-wrap > div{
-    border-radius:10px !important;
-}
-.psm-rank-head{background:linear-gradient(90deg,#073f78,#0b6096);color:#fff;border-radius:7px;padding:10px 12px;font-size:12px;font-weight:950;}
-.psm-rank-note{color:#667b8d;font-size:9px;margin:7px 2px;line-height:1.45;}
-.psm-rank-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px;color:#173f70;}
-.psm-rank-table th{background:#07518b;color:#fff;font-weight:950;padding:8px 6px;border:1px solid #073f78;}
-.psm-rank-table td{padding:8px 6px;border:1px solid #d3dee6;background:#fff;text-align:center;}
-.psm-rank-table td.dept{text-align:left;font-weight:800;}
-.rank-good{color:#159447;font-weight:900}.rank-watch{color:#e5a400;font-weight:900}.rank-critical{color:#d71920;font-weight:900}.rank-na{color:#8a99a8;font-weight:800;}
-</style>
-""", unsafe_allow_html=True)
+</style> 
+"""
 
-# Matrix targets exactly as shown in the supplied matrix.
-MATRIX_KPIS = [
-    ("PHA recommendation closure", 95.0, "pct"),
-    ("MOC closure compliance", 100.0, "pct"),
-    ("Interlock bypass active count", 0.0, "zero"),
-    ("Alarm bypass active count", 0.0, "zero"),
-    ("Bow-Tie barrier verification", 100.0, "pct"),
-    ("PSM training completion", 95.0, "pct"),
-    ("PSM audit observation closure", 95.0, "pct"),
-    ("Process Safety Incidents", 0.0, "zero"),
-    ("Major equipment failure events", 0.0, "zero"),
-    ("Loss of containment events", 0.0, "zero"),
-    ("Fire / explosion events", 0.0, "zero"),
-    ("Environmental release events", 0.0, "zero"),
-    ("Repeat incidents", 0.0, "zero"),
-    ("Production loss due to PSM incident", 0.0, "zero"),
-]
+# ============================================================
+# 5. CALCULATE DEPARTMENT SCORES
+# ============================================================
 
-
-def _dept_df(df, dept):
-    if df is None:
-        return pd.DataFrame()
-    return filter_selected_department(df, dept)
-
-
-def _pct_status(df, candidates):
-    if df is None or df.empty:
-        return None
-    return _matrix_status_pct(df, candidates)
-
-
-def _active_interlocks(df):
-    if df is None or df.empty:
-        return None
-    col = find_col(df, [
-        "Present Status / Action Required", "Present Status",
-        "Status / Action Required", "Status"
-    ])
-    if not col:
-        return None
-    s = df[col].fillna("").astype(str).str.lower()
-    return float(s.str.contains(
-        r"active|normalization\s*pending|due\s*for\s*normalization",
-        regex=True, na=False
-    ).sum())
-
-
-def _training_actual(df):
-    if df is None or df.empty:
-        return None
-
-    total_cols = [
-        find_col(df, ["Total Employees (L08 & Above)"]),
-        find_col(df, ["Total Employees (Below L08)"]),
-        find_col(df, ["Total Associates"]),
-        find_col(df, ["Total Contractual Workers"]),
-    ]
-    done_cols = [
-        find_col(df, ["Completed Training (L08 & Above)"]),
-        find_col(df, ["Completed Training (Below L08)"]),
-        find_col(df, ["Completed Training (Associates)"]),
-        find_col(df, ["Completed Training (Contracts)"]),
-    ]
-
-    if all(total_cols) and all(done_cols):
-        total = sum(float(exec_num(df[c]).sum()) for c in total_cols)
-        done = sum(float(exec_num(df[c]).sum()) for c in done_cols)
-        return done / total * 100 if total else None
-
-    return _pct_status(df, [
-        "Status", "Current Status", "Training Status", "Completion Status"
-    ])
-
-
-def _barrier_actual(df):
-    if df is None or df.empty:
-        return None
-    a = find_col(df, ["Barrier Health (C4/C5) (Number) Assessed", "Assessed"])
-    u = find_col(df, [
-        "Barrier Health (C4/C5) (Number) Unacceptable",
-        "Unacceptable Barrier", "Unacceptable"
-    ])
-    if not a or not u:
-        return None
-    assessed = float(exec_num(df[a]).sum())
-    unacceptable = float(exec_num(df[u]).sum())
-    return (assessed - unacceptable) / assessed * 100 if assessed else None
-
-
-def _event_field_count(df, candidates):
-    # None = source/field unavailable; 0 = field exists and confirms zero events.
-    if df is None or df.empty:
-        return None
-    col = find_col(df, candidates)
-    if not col:
-        return None
-
-    s = df[col].fillna("").astype(str).str.strip()
-    numeric = pd.to_numeric(s.str.replace(",", "", regex=False), errors="coerce")
-    if numeric.notna().any():
-        return float(numeric.fillna(0).sum())
-
-    return float(s.str.lower().isin([
-        "yes", "y", "true", "1", "occurred", "applicable"
-    ]).sum())
-
-
-def _matrix_actuals(dept):
-    rec_d = _dept_df(rec, dept)
-    moc_d = _dept_df(moc, dept)
-    interlock_d = _dept_df(interlock, dept)
-    training_d = _dept_df(training, dept)
-    barrier_d = _dept_df(loaded.get("Barrier Audit"), dept)
-    audit_d = _dept_df(audit, dept)
-    incident_d = _dept_df(incident, dept)
-    failure_d = _dept_df(failure_data, dept)
-
-    # 1 PHA recommendation closure
-    v1 = _pct_status(rec_d, [
-        "Status (Open/Close)", "Status Open Close", "Open/Close Status",
-        "Recommendation Status", "Status"
-    ])
-
-    # 2 MOC closure compliance
-    v2 = _pct_status(moc_d, [
-        "Status (Open/Close)", "Status (Open / Close)", "Status",
-        "Current Status", "MOC Status"
-    ])
-
-    # 3 Interlock bypass active count
-    v3 = _active_interlocks(interlock_d)
-
-    # 4 Alarm bypass active count: no dedicated source field currently loaded
-    v4 = None
-
-    # 5 Bow-Tie barrier verification
-    v5 = _barrier_actual(barrier_d)
-
-    # 6 PSM training completion
-    v6 = _training_actual(training_d)
-
-    # 7 PSM audit observation closure
-    v7 = _pct_status(audit_d, [
-        "Status", "Observation Status", "Action Status",
-        "Closure Status", "Compliance Status"
-    ])
-
-    # 8 Process Safety Incidents
-    v8 = float(len(incident_d)) if not incident_d.empty else None
-
-    # 9 Major equipment failure events
-    v9 = float(len(failure_d)) if not failure_d.empty else None
-
-    # 10-14 use the PS Incident source only if the exact field exists
-    v10 = _event_field_count(incident_d, [
-        "Loss of Containment", "Loss of containment event", "LOC"
-    ])
-    v11 = _event_field_count(incident_d, [
-        "Fire / Explosion", "Fire/Explosion", "Fire Explosion", "Fire", "Explosion"
-    ])
-    v12 = _event_field_count(incident_d, [
-        "Environmental Release", "Environmental release event",
-        "Environment Release"
-    ])
-    v13 = _event_field_count(incident_d, [
-        "Repeat Incident", "Repeat Incidents", "Repeat"
-    ])
-    v14 = _event_field_count(incident_d, [
-        "Production Loss due to PSM Incident",
-        "Production Loss", "Production Loss (MT)"
-    ])
-
-    return [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14]
-
-
-def _score(actual, target, kind):
-    # Keep the existing dashboard format unchanged.
-    # N/A / unavailable values are treated as 0.
-    if actual is None:
-        actual = 0.0
-    if kind == "zero":
-        return 100.0 if float(actual) == 0 else 0.0
-    return max(0.0, min(100.0, float(actual) / target * 100.0))
-
-
-ranking_departments = (
-    ALL_DEPARTMENTS[1:] if selected_department == "All Departments"
-    else [selected_department]
+s4_department_scores, s4_calculation_errors = (
+    s4_calculate_department_health()
 )
 
-ranking_rows = []
-for dept in ranking_departments:
-    actuals = _matrix_actuals(dept)
-    scores = [
-        _score(actual, target, kind)
-        for actual, (_, target, kind) in zip(actuals, MATRIX_KPIS)
-    ]
-    usable = [0.0 if s is None else s for s in scores]
-    overall = sum(usable) / len(usable) if usable else 0.0
+# ============================================================
+# 6. BUILD GRAPH
+# ============================================================
 
-    ranking_rows.append({
-        "Department": dept,
-        "Score": overall,
-        "KPI Count": len(usable),
-    })
-
-ranking_df = pd.DataFrame(ranking_rows)
-if not ranking_df.empty:
-    ranking_df = ranking_df.sort_values(
-        ["Score", "KPI Count"],
-        ascending=[False, False],
-        na_position="last"
-    ).reset_index(drop=True)
-    ranking_df["Rank"] = range(1, len(ranking_df) + 1)
-
-with right_section:
-    if ranking_df.empty:
-        rank_table_html = """<div style="padding:20px;text-align:center;color:#738595;font-size:10px;">No department data available for ranking.</div>"""
-    else:
-        rank_table_html = """
-        <table class="psm-rank-table">
-          <thead><tr>
-            <th style="width:7%">RANK</th>
-            <th style="width:33%;text-align:left">DEPARTMENT</th>
-            <th style="width:20%">PSM SCORE</th>
-            <th style="width:15%">KPIs USED</th>
-            <th style="width:25%">STATUS</th>
-          </tr></thead><tbody>
-        """
-
-        for _, r in ranking_df.iterrows():
-            score = r["Score"]
-            if score is None or pd.isna(score):
-                score_text, status, cls = "N/A", "NO DATA", "rank-na"
-            else:
-                score_text = f"{score:.1f}%"
-                if score >= 80:
-                    status, cls = "ON TRACK", "rank-good"
-                elif score >= 60:
-                    status, cls = "WATCH", "rank-watch"
-                else:
-                    status, cls = "CRITICAL", "rank-critical"
-
-            rank_table_html += f"""
-            <tr>
-              <td><b>{int(r["Rank"])}</b></td>
-              <td class="dept">{r["Department"]}</td>
-              <td class="{cls}">{score_text}</td>
-              <td>{int(r["KPI Count"])} / 14</td>
-              <td class="{cls}">{status}</td>
-            </tr>
-            """
-
-        rank_table_html += "</tbody></table>"
-
-    ranking_html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <meta charset="utf-8">
-    <style>
-    html, body {{
-    margin:0;
-    padding:0;
-    width:100%;
-    height:100%;
-    background:transparent;
-    font-family:Arial, Helvetica, sans-serif;
-    overflow:hidden;
-}}
-    .psm-rank-wrap{{
-    width:100%;
-    height:500px;
-    box-sizing:border-box;
-    background:#ffffff;
-    border:1px solid #cbdce8;
-    border-radius:10px;
-    padding:10px;
-    margin:0;
-    box-shadow:0 2px 8px rgba(15,60,90,.06);
-    overflow:hidden;
-}}
-
-.psm-rank-scroll{{
-    height:430px;
-    max-height:430px;
-    overflow-y:scroll;
-    overflow-x:hidden;
-    box-sizing:border-box;
-    padding-right:2px;
-}}
-    .psm-rank-scroll::-webkit-scrollbar{{
-        width:7px;
-    }}
-    .psm-rank-scroll::-webkit-scrollbar-track{{
-        background:#eef4f8;
-        border-radius:6px;
-    }}
-    .psm-rank-scroll::-webkit-scrollbar-thumb{{
-        background:#8fa8bb;
-        border-radius:6px;
-    }}
-    .psm-rank-head{{
-        display:flex;
-        align-items:center;
-        justify-content:space-between;
-        box-sizing:border-box;
-        width:100%;
-        height:30px;
-        min-height:30px;
-        max-height:30px;
-        background:linear-gradient(90deg,#073f78,#0b6096);
-        color:#ffffff;
-        border-radius:7px;
-        padding:9px 12px;
-        margin:0 0 8px 0;
-        font-size:12px;
-        font-weight:950;
-        letter-spacing:.2px;
-    }}
-    .psm-rank-note{{
-        color:#5f7385;
-        font-size:8px;
-        margin:3px 2px 6px 2px;
-        line-height:1.25;
-    }}
-    .psm-rank-table{{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9px;color:#173f70;}}
-    .psm-rank-table th{{background:#07518b;color:#ffffff;font-weight:950;padding:6px 5px;border:1px solid #073f78;height:24px;}}
-    .psm-rank-table td{{padding:5px 5px;border:1px solid #d3dee6;background:#ffffff;text-align:center;height:22px;}}
-    .psm-rank-table td.dept{{text-align:left;font-weight:800;}}
-    .rank-good{{color:#159447;font-weight:900;}}
-    .rank-watch{{color:#e5a400;font-weight:900;}}
-    .rank-critical{{color:#d71920;font-weight:900;}}
-    .rank-na{{color:#8a99a8;font-weight:800;}}
-    </style>
-    </head>
-    <body>
-      <div class="psm-rank-wrap">
-        <div class="psm-rank-head">DEPARTMENT-WISE KPI &amp; DATA PERFORMANCE RANKING</div>
-        <div class="psm-rank-scroll">
-          {rank_table_html}
-        </div>
-      </div>
-    </body>
-    </html>
-    """
-
-    components.html(
-        ranking_html,
-        height=500,
-        scrolling=False
-    )
+s4_chart = s4_build_bar_chart(
+    s4_department_scores
+)
 
 # ============================================================
+# 7. RENDER SECTION 4
+# ============================================================
+
+with section4_column, st.container(border=True, height=SECTION_PANEL_HEIGHT):
+    # CSS AND SECTION HEADING
+
+    st.html(
+        s4_html
+        + """ 
+        <div class="s4-title"> 
+            DEPARTMENT-WISE KPI &amp; DATA PERFORMANCE RANKING 
+        </div> 
+        """
+    )
+
+    # RENDER GRAPH
+
+    st.html(s4_chart)
+
+    # DIAGNOSTICS
+
+    if s4_calculation_errors:
+
+        with st.expander(
+                "Department calculation diagnostics"
+        ):
+
+            for error in s4_calculation_errors:
+                st.write(error)
+
+    if not s4_department_scores:
+        st.caption(
+            f"Departments detected in Section 3: "
+            f"{len(s3_departments)}"
+        )
+
+    # ============================================================
+# END OF SECTION 4
+# ============================================================
+
+
+
+
+
 # EXISTING MODULE SECTIONS CONTINUE
 # ============================================================
 
