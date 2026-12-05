@@ -1011,7 +1011,7 @@ components.html(
 )
 
 st.markdown(
-    "<div style='height:12px;'></div>",
+    "<div style='height:3px;'></div>",
     unsafe_allow_html=True
 )
 # ============================================================
@@ -1024,7 +1024,10 @@ st.markdown("""
 /* Move ONLY the department selector upward.
    Do NOT move or resize the header. */
 div[data-testid="stSelectbox"] {
-    margin-top: -55px !important;
+    margin-top: -10px !important;
+    position: relative;
+    top: -10px !important;
+    margin-bottom: 0px !important;
 }
 
 /* Keep department label close to selector */
