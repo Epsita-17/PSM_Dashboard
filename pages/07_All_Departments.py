@@ -2296,10 +2296,12 @@ def load_sheet(sheet_name, header=0):
 
 
 # ============================================================
+# ============================================================
 # SECTION 3 - PSM LEADING VS LAGGING INDICATORS MATRIX
 # ============================================================
 
 import concurrent.futures
+
 
 # ============================================================
 # 1. KPI CONFIGURATION
@@ -2319,8 +2321,35 @@ S3_KPIS = [
     ("Process Safety Incidents", "0", "Monthly", "zero", 0),
     ("Process Safety Near Misses", "0", "Monthly", "zero", 0),
     ("Process Safety Incident Investigation", "100%", "Monthly", "percentage", 100),
-    ("Process Safety-Related Unplanned Shutdowns", "0", "Monthly", "percentage", 0)
+    ("Process Safety-Related Unplanned Shutdowns", "0", "Monthly", "percentage", 0),
+    ("PSM Execution Quality", "100%", "Monthly", "percentage", 100)
 ]
+
+
+# ============================================================
+# KPI 15 - MANUAL FIELD IMPLEMENTATION DATA
+# ============================================================
+# EDIT ONLY THIS DICTIONARY TO UPDATE KPI 15.
+# Enter actual field implementation as a percentage from 0 to 100.
+# Example: 92 means 92%. Use parent names for grouped departments.
+
+S3_FIELD_IMPLEMENTATION = {
+    "Blast Furnace": 85,
+    "Central Utility": 20,
+    "Coke Oven": 85,
+    "CPP": 15,
+    "CRM": 10,
+    "CSP": 30,
+    "DRI": 60,
+    "Lime Plant": 20,
+    "Pellet & Beneficiation": 10,
+    "Sinter Plant": 10,
+    "SMS-1": 30,
+    "SMS-2": 30,
+    "TUBE MILL": 10,
+    "WRM": 10,
+}
+
 
 S3_SHEET_NAMES = [
     "PHA RECOMENDATION",
@@ -2335,6 +2364,7 @@ S3_SHEET_NAMES = [
     "Barrier Audit",
     "PSI"
 ]
+
 
 # ============================================================
 # 2. DEPARTMENT COLUMN CONFIGURATION
@@ -2420,6 +2450,7 @@ S3_DEPARTMENT_COLUMNS = {
 
 @st.cache_data(ttl=30, show_spinner=False)
 def s3_load_all_sheets():
+
     data = {}
 
     def load_one(sheet_name):
@@ -2436,7 +2467,7 @@ def s3_load_all_sheets():
             return sheet_name, pd.DataFrame()
 
     with concurrent.futures.ThreadPoolExecutor(
-            max_workers=6
+        max_workers=6
     ) as executor:
 
         futures = [
@@ -2445,14 +2476,15 @@ def s3_load_all_sheets():
         ]
 
         for future in concurrent.futures.as_completed(futures):
+
             name, df = future.result()
             data[name] = df
 
-            # PHA spelling fallback
+    # PHA spelling fallback
 
     if data.get(
-            "PHA RECOMENDATION",
-            pd.DataFrame()
+        "PHA RECOMENDATION",
+        pd.DataFrame()
     ).empty:
 
         for alternative in [
@@ -2465,9 +2497,10 @@ def s3_load_all_sheets():
                 alternative_df = load_sheet(alternative)
 
                 if (
-                        alternative_df is not None
-                        and not alternative_df.empty
+                    alternative_df is not None
+                    and not alternative_df.empty
                 ):
+
                     data["PHA RECOMENDATION"] = alternative_df
                     break
 
@@ -2485,6 +2518,7 @@ s3_data = s3_load_all_sheets()
 # ============================================================
 
 def s3_col(df, aliases):
+
     if df is None or df.empty:
         return None
 
@@ -2492,6 +2526,7 @@ def s3_col(df, aliases):
 
 
 def s3_clean(value):
+
     if pd.isna(value):
         return ""
 
@@ -2510,10 +2545,12 @@ def s3_clean(value):
 
 
 def s3_norm(value):
+
     return normalize(str(value))
 
 
 def s3_sheet(name):
+
     return s3_data.get(
         name,
         pd.DataFrame()
@@ -2521,7 +2558,9 @@ def s3_sheet(name):
 
 
 def s3_result(value=None, display=None):
+
     if value is None:
+
         return {
             "value": None,
             "display": "No records available"
@@ -2537,12 +2576,13 @@ def s3_result(value=None, display=None):
 
 
 def s3_percentage(numerator, denominator):
+
     if denominator <= 0:
         return s3_result()
 
     percentage = (
-                         numerator / denominator
-                 ) * 100
+        numerator / denominator
+    ) * 100
 
     return s3_result(
         percentage,
@@ -2551,10 +2591,11 @@ def s3_percentage(numerator, denominator):
 
 
 def s3_status_percentage(
-        df,
-        status_aliases,
-        completed_values
+    df,
+    status_aliases,
+    completed_values
 ):
+
     if df is None or df.empty:
         return s3_result()
 
@@ -2595,6 +2636,7 @@ def s3_status_percentage(
 
 
 def s3_numeric_sum(df, aliases):
+
     if df is None or df.empty:
         return None
 
@@ -2624,72 +2666,36 @@ def s3_numeric_sum(df, aliases):
 # ============================================================
 
 def s3_department_key(value):
+    """
+    Normalized comparison key only.
+    The original Google Sheets spelling/capitalization is retained
+    separately for display in the filter.
+    """
     value = s3_clean(value)
-
     if not value:
         return ""
-
-        # Normalize case and remove punctuation/spaces
-    key = re.sub(
-        r"[^a-z0-9]",
-        "",
-        value.lower()
-    )
-
-    # Blast Furnace grouping
-    if re.fullmatch(
-            r"blastfurnace(?:1|2)?",
-            key
-    ):
-        return "blast furnace"
-
-        # Coke Oven grouping
-    if re.fullmatch(
-            r"cokeoven(?:1|2)?",
-            key
-    ):
-        return "coke oven"
 
     return re.sub(
         r"\s+",
         " ",
-        value.lower().strip()
-    )
+        re.sub(r"[^a-z0-9]+", " ", value.lower())
+    ).strip()
 
 
 def s3_department_display(value):
-    key = s3_department_key(value)
-
-    if key == "blast furnace":
-        return "Blast Furnace"
-
-    if key == "coke oven":
-        return "Coke Oven"
-
-        # Standardize capitalization for display.
-    return " ".join(
-        word.capitalize()
-        for word in str(value).strip().split()
-    )
+    """Preserve the exact department text as entered in Google Sheets."""
+    return s3_clean(value)
 
 
 # ============================================================
 # 6. SPLIT MULTIPLE DEPARTMENTS IN ONE CELL
-#
-# Example:
-# "Coke Oven-2, Blast Furnace-2, Central Utility"
-#
-# Returns:
-# ["Coke Oven", "Blast Furnace", "Central Utility"]
 # ============================================================
 
 def s3_split_departments(value):
     value = s3_clean(value)
-
     if not value:
         return []
 
-        # Split comma-separated department names.
     parts = [
         part.strip()
         for part in value.split(",")
@@ -2697,25 +2703,11 @@ def s3_split_departments(value):
     ]
 
     departments = []
-
     for part in parts:
-
         key = s3_department_key(part)
-
-        # Remove invalid values.
-        if key in [
-            "",
-            "all",
-            "all departments",
-            "nan",
-            "none",
-            "n/a"
-        ]:
+        if key in {"", "all", "all departments", "nan", "none", "n a"}:
             continue
-
-        departments.append(
-            s3_department_display(part)
-        )
+        departments.append(part)
 
     return departments
 
@@ -2725,21 +2717,26 @@ def s3_split_departments(value):
 # ============================================================
 
 def s3_get_department_column(sheet_name, df):
+    """Use only a header that is exactly 'Department' (case-insensitive).
+
+    Area, Department Name, Dept, and other columns must never be used
+    to populate the department filter.
+    """
+
     if df is None or df.empty:
         return None
 
-    aliases = S3_DEPARTMENT_COLUMNS.get(
-        sheet_name,
-        []
-    )
+    for column in df.columns:
+        normalized_header = re.sub(
+            r"[^a-z0-9]+",
+            " ",
+            str(column).strip().lower()
+        ).strip()
 
-    if not aliases:
-        return None
+        if normalized_header == "department":
+            return column
 
-    return s3_col(
-        df,
-        aliases
-    )
+    return None
 
 
 # ============================================================
@@ -2749,43 +2746,53 @@ def s3_get_department_column(sheet_name, df):
 # Does not create a department named "All".
 # ============================================================
 
+def s3_department_group_key(value):
+    """
+    Combine the two sub-departments into their parent filter:
+    Blast Furnace-1/-2 -> Blast Furnace
+    Coke Oven-1/-2 -> Coke Oven
+    All other department names remain independent.
+    """
+    key = s3_department_key(value)
+    key = re.sub(r"\s+", " ", key).strip()
+
+    if re.fullmatch(r"blast furnace(?: 1| 2|-1|-2)", key):
+        return "blast furnace"
+    if re.fullmatch(r"coke oven(?: 1| 2|-1|-2)", key):
+        return "coke oven"
+
+    return key
+
+
 def s3_get_departments(data):
+    """
+    Build department options only from exact Department columns.
+    Keep original source labels, except the explicitly combined parent groups.
+    """
     departments = {}
 
     for sheet_name, df in data.items():
-
         if df is None or df.empty:
             continue
 
-        dept_col = s3_get_department_column(
-            sheet_name,
-            df
-        )
-
+        dept_col = s3_get_department_column(sheet_name, df)
         if dept_col is None:
             continue
 
         for value in df[dept_col].dropna():
-
             for dept in s3_split_departments(value):
+                group_key = s3_department_group_key(dept)
+                if not group_key:
+                    continue
 
-                key = s3_department_key(dept)
+                if group_key == "blast furnace":
+                    departments[group_key] = "Blast Furnace"
+                elif group_key == "coke oven":
+                    departments[group_key] = "Coke Oven"
+                elif group_key not in departments:
+                    departments[group_key] = dept
 
-                if key and key not in departments:
-                    departments[key] = dept
-
-                    # Fixed display names for grouped departments.
-
-    if "blast furnace" in departments:
-        departments["blast furnace"] = "Blast Furnace"
-
-    if "coke oven" in departments:
-        departments["coke oven"] = "Coke Oven"
-
-    return sorted(
-        departments.values(),
-        key=str.casefold
-    )
+    return sorted(departments.values(), key=str.casefold)
 
 
 # ============================================================
@@ -2801,10 +2808,11 @@ def s3_get_departments(data):
 # ============================================================
 
 def s3_filter_department(
-        df,
-        department,
-        sheet_name=None
+    df,
+    department,
+    sheet_name=None
 ):
+
     if df is None or df.empty:
         return pd.DataFrame()
 
@@ -2815,13 +2823,9 @@ def s3_filter_department(
 
         # If sheet name is not supplied, find the
         # department column using standard names.
-        dept_col = s3_col(
-            df,
-            [
-                "Department",
-                "Department Name",
-                "Dept"
-            ]
+        dept_col = s3_get_department_column(
+            "",
+            df
         )
 
     else:
@@ -2834,13 +2838,11 @@ def s3_filter_department(
     if dept_col is None:
         return pd.DataFrame()
 
-    selected_key = s3_department_key(
-        department
-    )
+    selected_key = s3_department_group_key(department)
 
     mask = df[dept_col].apply(
         lambda value: any(
-            s3_department_key(dept) == selected_key
+            s3_department_group_key(dept) == selected_key
             for dept in s3_split_departments(value)
         )
     )
@@ -2853,6 +2855,7 @@ def s3_filter_department(
 # ============================================================
 
 def s3_kpi_1(department):
+
     df = s3_filter_department(
         s3_sheet("PHA RECOMENDATION"),
         department,
@@ -2871,6 +2874,7 @@ def s3_kpi_1(department):
 # ============================================================
 
 def s3_kpi_2(department):
+
     df = s3_filter_department(
         s3_sheet("MOC"),
         department,
@@ -2889,6 +2893,7 @@ def s3_kpi_2(department):
 # ============================================================
 
 def s3_kpi_3(department):
+
     df = s3_filter_department(
         s3_sheet("PSSR"),
         department,
@@ -2911,6 +2916,7 @@ def s3_kpi_3(department):
 # ============================================================
 
 def s3_kpi_4(department):
+
     df = s3_filter_department(
         s3_sheet("Failure Data"),
         department,
@@ -2953,28 +2959,108 @@ def s3_kpi_4(department):
 # ============================================================
 
 def s3_kpi_5(department):
-    df = s3_filter_department(
-        s3_sheet("Interlock"),
-        department,
-        "Interlock"
-    )
+    """
+    Count active / bypassed interlocks for the selected department.
 
-    if df.empty:
+    The Interlock sheet may identify the operating unit under `Area`
+    rather than `Department`. For this KPI only, known plant-area labels
+    are mapped to their parent departments. The global department filter
+    continues to use the exact Department column only.
+    """
+
+    df = s3_sheet("Interlock")
+
+    if df is None or df.empty:
         return s3_result()
 
+    # 1) Find the actual department field if the Interlock sheet has one.
+    dept_col = None
+    for column in df.columns:
+        normalized_header = re.sub(
+            r"[^a-z0-9]+",
+            " ",
+            str(column).strip().lower()
+        ).strip()
+
+        if normalized_header == "department":
+            dept_col = column
+            break
+
+    # 2) If there is no Department column, use Area ONLY inside KPI 5.
+    area_col = None
+    if dept_col is None:
+        area_col = s3_col(df, ["Area", "Plant Area", "Unit", "Location"])
+
+    # 3) Filter to the selected department.
+    if department != "All Departments":
+        selected_key = s3_department_group_key(department)
+
+        if dept_col is not None:
+            df = df[
+                df[dept_col].apply(
+                    lambda value: any(
+                        s3_department_group_key(item) == selected_key
+                        for item in s3_split_departments(value)
+                    )
+                )
+            ].copy()
+
+        elif area_col is not None:
+            # Map area labels in the Interlock sheet to the department
+            # that owns them. Add mappings here only when confirmed by
+            # the plant's reporting structure.
+            area_to_department = {
+                "1000 tpd oxygen plant": "central utility",
+                "1000 tpd oxygen plant ": "central utility",
+                "oxygen plant": "central utility",
+                "beneficiation": "pellet beneficiation",
+                "pellet beneficiation": "pellet beneficiation",
+                "pellet and beneficiation": "pellet beneficiation",
+                "blast furnace": "blast furnace",
+                "blast furnace 1": "blast furnace",
+                "blast furnace 2": "blast furnace",
+                "coke oven": "coke oven",
+                "coke oven 1": "coke oven",
+                "coke oven 2": "coke oven",
+            }
+
+            def area_matches_department(value):
+                area_key = s3_department_key(value)
+                mapped_department = area_to_department.get(area_key)
+
+                if mapped_department is None:
+                    # Also allow an Area cell that already contains the
+                    # department name or a comma-separated department.
+                    return any(
+                        s3_department_group_key(item) == selected_key
+                        for item in s3_split_departments(value)
+                    )
+
+                return s3_department_group_key(mapped_department) == selected_key
+
+            df = df[df[area_col].apply(area_matches_department)].copy()
+
+        else:
+            # Neither Department nor Area is available: do not attribute
+            # records to an arbitrary department.
+            return s3_result()
+
+    if df.empty:
+        return s3_result(
+            0,
+            "0 active safety interlocks"
+        )
+
+    # 4) Read the current status / action field.
     status_col = s3_col(
         df,
         [
             "Present Status / Action Required",
             "Present Status",
             "Action Required",
-            "Status"
+            "Status",
+            "Current Status"
         ]
-    )
-
-    days_col = s3_col(
-        df,
-        ["Days Open", "Days Pending", "Open Days"]
     )
 
     if status_col is None:
@@ -2987,33 +3073,41 @@ def s3_kpi_5(department):
         .str.strip()
     )
 
-    bypass_mask = status_values.str.contains(
-        r"\bbypassed\b",
+    # Count explicit bypasses and bypasses awaiting normalization.
+    # A record marked restored/normalized is not counted as active.
+    active_pattern = (
+        r"\bbypass(?:ed|ing)?\b"
+        r"|due\s+for\s+normalization"
+        r"|normalization\s+pending"
+        r"|pending\s+normalization"
+        r"|awaiting\s+normalization"
+        r"|not\s+normalized"
+        r"|not\s+normalised"
+    )
+
+    active_mask = status_values.str.contains(
+        active_pattern,
         case=False,
+        regex=True,
         na=False
     )
 
-    if days_col is not None:
+    restored_pattern = (
+        r"\brestored\b"
+        r"|\bnormalized\b"
+        r"|\bnormalised\b"
+        r"|normalization\s+completed"
+        r"|normalisation\s+completed"
+    )
 
-        days_open = pd.to_numeric(
-            df[days_col],
-            errors="coerce"
-        )
+    restored_mask = status_values.str.contains(
+        restored_pattern,
+        case=False,
+        regex=True,
+        na=False
+    )
 
-        active_mask = (
-                bypass_mask
-                & (
-                        days_open.gt(0)
-                        | days_open.isna()
-                )
-        )
-
-    else:
-
-        active_mask = bypass_mask
-
-    active_rows = df[active_mask].copy()
-
+    active_rows = df[active_mask & ~restored_mask].copy()
     count = len(active_rows)
 
     if count == 0:
@@ -3022,28 +3116,11 @@ def s3_kpi_5(department):
             "0 active safety interlocks"
         )
 
-    if days_col is not None:
+    # Keep the KPI context concise: show only the active bypass count.
+    display = f"{count} active bypass(es)"
 
-        total_days = pd.to_numeric(
-            active_rows[days_col],
-            errors="coerce"
-        ).fillna(0).sum()
+    return s3_result(count, display)
 
-        display = (
-            f"{count} active bypass(es) "
-            f"({total_days:g} total days open)"
-        )
-
-    else:
-
-        display = (
-            f"{count} active safety interlock bypass(es)"
-        )
-
-    return s3_result(
-        count,
-        display
-    )
 
 
 # ============================================================
@@ -3059,6 +3136,7 @@ def s3_kpi_5(department):
 # ============================================================
 
 def s3_kpi_6(department, expected_departments):
+
     df = s3_sheet("Interlock Bypass")
 
     if df is None or df.empty:
@@ -3129,22 +3207,25 @@ def s3_kpi_6(department, expected_departments):
         ]
 
         if any(
-                value in completed_values
-                for value in statuses
+            value in completed_values
+            for value in statuses
         ):
+
             return 100, "Submitted"
 
         if any(
-                value in partial_values
-                for value in statuses
+            value in partial_values
+            for value in statuses
         ):
+
             return 50, "Partially submitted"
 
         return 0, "Not submitted"
 
-        # Selected department
+    # Selected department
 
     if department != "All Departments":
+
         score, status_text = get_department_score(
             department
         )
@@ -3154,7 +3235,7 @@ def s3_kpi_6(department, expected_departments):
             f"{score:.1f}% ({status_text})"
         )
 
-        # All departments
+    # All departments
 
     if not expected_departments:
         return s3_result()
@@ -3208,6 +3289,7 @@ def s3_kpi_6(department, expected_departments):
 # ============================================================
 
 def s3_kpi_7(department):
+
     df = s3_filter_department(
         s3_sheet("SOC-SOL Deviation"),
         department,
@@ -3232,11 +3314,50 @@ def s3_kpi_7(department):
 # 17. KPI 8 - PSM COMPETENCY & TRAINING
 # ============================================================
 
+def s3_filter_training_department(df, department):
+    """
+    TRAINING-only compatibility filter.
+
+    The department dropdown is still built exclusively from the exact
+    'Department' column. However, the TRAINING sheet may use 'Dept' or
+    'Department Name' as its row-label header. Allow those aliases here
+    so existing training records are not incorrectly discarded.
+    """
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    if department == "All Departments":
+        return df.copy()
+
+    dept_col = s3_col(
+        df,
+        ["Department", "Department Name", "Dept"]
+    )
+
+    if dept_col is None:
+        return pd.DataFrame()
+
+    selected_key = s3_department_group_key(department)
+
+    mask = df[dept_col].apply(
+        lambda value: any(
+            s3_department_group_key(item) == selected_key
+            for item in s3_split_departments(value)
+        )
+    )
+
+    return df[mask].copy()
+
+
 def s3_kpi_8(department):
-    df = s3_filter_department(
-        s3_sheet("TRAINING"),
-        department,
-        "TRAINING"
+
+    training_df = s3_sheet("TRAINING")
+
+    # Use aliases only for filtering this sheet. These aliases do not
+    # add extra values to the global Department dropdown.
+    df = s3_filter_training_department(
+        training_df,
+        department
     )
 
     if df.empty:
@@ -3252,29 +3373,38 @@ def s3_kpi_8(department):
     if any(col is None for col in columns):
         return s3_result()
 
-    total_l08 = pd.to_numeric(
-        df[columns[0]], errors="coerce"
-    ).sum()
+    numeric_columns = [
+        pd.to_numeric(
+            df[column].astype(str).str.replace(",", "", regex=False),
+            errors="coerce"
+        )
+        for column in columns
+    ]
 
-    total_below = pd.to_numeric(
-        df[columns[1]], errors="coerce"
-    ).sum()
+    # Require at least one valid numeric value in the total-employee
+    # columns; otherwise the source data is not sufficient to calculate.
+    if not (
+        numeric_columns[0].notna().any()
+        or numeric_columns[1].notna().any()
+    ):
+        return s3_result()
 
-    completed_l08 = pd.to_numeric(
-        df[columns[2]], errors="coerce"
-    ).sum()
+    total_l08 = numeric_columns[0].sum(min_count=1)
+    total_below = numeric_columns[1].sum(min_count=1)
+    completed_l08 = numeric_columns[2].sum(min_count=1)
+    completed_below = numeric_columns[3].sum(min_count=1)
 
-    completed_below = pd.to_numeric(
-        df[columns[3]], errors="coerce"
-    ).sum()
-
-    total = total_l08 + total_below
-    completed = completed_l08 + completed_below
+    total = (0 if pd.isna(total_l08) else total_l08) + (
+        0 if pd.isna(total_below) else total_below
+    )
+    completed = (0 if pd.isna(completed_l08) else completed_l08) + (
+        0 if pd.isna(completed_below) else completed_below
+    )
 
     if total <= 0:
         return s3_result()
 
-    percentage = completed / total * 100
+    percentage = (completed / total) * 100
 
     return s3_result(
         percentage,
@@ -3287,6 +3417,7 @@ def s3_kpi_8(department):
 # ============================================================
 
 def s3_kpi_9(department):
+
     df = s3_filter_department(
         s3_sheet("JSAP Audit Compliance"),
         department,
@@ -3318,7 +3449,7 @@ def s3_kpi_9(department):
         value
         for value in values
         if s3_norm(value) in (
-                true_values + false_values
+            true_values + false_values
         )
     ]
 
@@ -3341,6 +3472,7 @@ def s3_kpi_9(department):
 # ============================================================
 
 def s3_kpi_10(department):
+
     df = s3_filter_department(
         s3_sheet("Barrier Audit"),
         department,
@@ -3385,6 +3517,7 @@ def s3_kpi_10(department):
 # ============================================================
 
 def s3_kpi_11(department):
+
     df = s3_filter_department(
         s3_sheet("PSI"),
         department,
@@ -3432,6 +3565,7 @@ def s3_kpi_11(department):
 # ============================================================
 
 def s3_kpi_12(department):
+
     df = s3_filter_department(
         s3_sheet("PSI"),
         department,
@@ -3480,6 +3614,7 @@ def s3_kpi_12(department):
 # ============================================================
 
 def s3_kpi_13(department):
+
     df = s3_filter_department(
         s3_sheet("PSI"),
         department,
@@ -3499,7 +3634,49 @@ def s3_kpi_13(department):
 # ============================================================
 
 def s3_kpi_14(department):
+
     return s3_result()
+
+
+# ============================================================
+# 24. KPI 15 - ACTUAL FIELD IMPLEMENTATION (MANUAL DATA)
+# ============================================================
+
+def s3_kpi_15(department):
+    """Return the manually maintained PSM execution quality percentage."""
+
+    manual_values = {}
+
+    for dept_name, raw_value in S3_FIELD_IMPLEMENTATION.items():
+        key = s3_department_group_key(dept_name)
+
+        if raw_value is None or str(raw_value).strip() == "":
+            continue
+
+        try:
+            score = float(raw_value)
+        except (TypeError, ValueError):
+            continue
+
+        manual_values[key] = max(0.0, min(100.0, score))
+
+    if department == "All Departments":
+        values = list(manual_values.values())
+        if not values:
+            return s3_result()
+
+        actual = sum(values) / len(values)
+        return s3_result(
+            actual,
+            f"{actual:.1f}% (average across {len(values)} departments)"
+        )
+
+    selected_key = s3_department_group_key(department)
+    if selected_key not in manual_values:
+        return s3_result()
+
+    actual = manual_values[selected_key]
+    return s3_result(actual, f"{actual:.1f}%")
 
 
 # ============================================================
@@ -3507,6 +3684,7 @@ def s3_kpi_14(department):
 # ============================================================
 
 def s3_calculate_all(department, departments):
+
     functions = [
         s3_kpi_1,
         s3_kpi_2,
@@ -3521,14 +3699,15 @@ def s3_calculate_all(department, departments):
         s3_kpi_11,
         s3_kpi_12,
         s3_kpi_13,
-        s3_kpi_14
+        s3_kpi_14,
+        s3_kpi_15
     ]
 
     results = []
 
     for definition, function in zip(
-            S3_KPIS,
-            functions
+        S3_KPIS,
+        functions
     ):
 
         try:
@@ -3555,43 +3734,89 @@ def s3_calculate_all(department, departments):
 # ============================================================
 
 def s3_health_score(results):
-    scores = []
+    """
+    Weighted overall PSM health score.
+
+    KPI 15 (PSM Execution Quality) receives 30% of the overall score.
+    The other 14 KPIs collectively receive 70%, shared equally among
+    the available existing KPI scores.
+
+    Positive-target percentage KPIs:
+        score = actual / target * 100, capped at 100.
+
+    Zero-target KPIs:
+        lower actual values receive higher scores:
+        score = 100 / (1 + actual).
+
+    Missing KPI records are excluded from the average of the other
+    KPIs. KPI 15 is kept as a separate weighted component.
+    """
+
+    EXECUTION_QUALITY_WEIGHT = 0.30
+    OTHER_KPIS_WEIGHT = 0.70
+    EXECUTION_QUALITY_KPI_NAME = "PSM Execution Quality"
+
+    other_scores = []
+    execution_quality_score = None
 
     for item in results:
-
-        value = item["value"]
+        value = item.get("value")
 
         if value is None:
             continue
 
-        if item["type"] == "percentage":
+        try:
+            actual = float(value)
+        except (TypeError, ValueError):
+            continue
 
-            target = item["target_value"]
+        kpi_type = str(item.get("type", "")).strip().lower()
 
-            if target <= 0:
-                continue
+        try:
+            target = float(item.get("target_value", 0))
+        except (TypeError, ValueError):
+            target = 0.0
 
-            score = min(
-                max(value / target * 100, 0),
-                100
-            )
+        if kpi_type == "percentage" and target > 0:
+            score = (max(actual, 0.0) / target) * 100.0
+            score = min(max(score, 0.0), 100.0)
 
-        elif item["type"] == "zero":
-
-            score = 100 if value <= 0 else 0
+        elif kpi_type == "zero" or (
+            kpi_type == "percentage" and target == 0
+        ):
+            score = 100.0 / (1.0 + max(actual, 0.0))
 
         else:
             continue
 
-        scores.append(score)
+        score = min(max(score, 0.0), 100.0)
 
-    if not scores:
-        return None, 0
+        if item.get("name") == EXECUTION_QUALITY_KPI_NAME:
+            execution_quality_score = score
+        else:
+            other_scores.append(score)
 
-    return sum(scores) / len(scores), len(scores)
+    # KPI 15 is the main weighted component. If it is unavailable,
+    # return no overall score rather than silently ignoring its weight.
+    if execution_quality_score is None:
+        return None, len(other_scores)
+
+    if not other_scores:
+        return round(execution_quality_score, 1), 1
+
+    other_kpis_average = sum(other_scores) / len(other_scores)
+
+    overall_score = (
+        execution_quality_score * EXECUTION_QUALITY_WEIGHT
+        + other_kpis_average * OTHER_KPIS_WEIGHT
+    )
+
+    return round(overall_score, 1), len(other_scores) + 1
+
 
 
 def s3_health_color(score):
+
     if score is None:
         return "#64748b"
 
@@ -3615,173 +3840,259 @@ def s3_health_color(score):
 
 s3_departments = s3_get_departments(s3_data)
 
-# Management Attention section removed as requested.
+s3_plant_results = s3_calculate_all(
+    "All Departments",
+    s3_departments
+)
+
+s3_plant_health, s3_plant_available_count = s3_health_score(
+    s3_plant_results
+)
+
+s3_plant_health_colour = s3_health_color(
+    s3_plant_health
+)
+
+
+
+# Management Attention cards were omitted because their source data
+# and helper functions are not included in the supplied Section 3 code.
+# The PSM KPI matrix and department ranking sections below remain intact.
+
 
 # ============================================================
 # 26. CSS
 # ============================================================
 
-s3_css = """ 
-<style> 
-
-.s3-title {
-    width:100%;
-    box-sizing:border-box;
-    padding:9px 12px;
-    background:#20578f;
-    color:#ffffff;
-    font-size:13px;
-    font-weight:900;
-    line-height:1.2;
-    border-radius:7px;
-    margin-bottom:8px;
-} 
-
-.s3-health-row {
-    width:100%;
-    min-height:38px;
-    display:flex;
-    justify-content:flex-end;
-    align-items:center;
-    flex-wrap:wrap;
-    gap:5px;
-    padding:2px 8px;
-    margin:0;
-    box-sizing:border-box;
-} 
-
-.s3-health-label { 
-    color:#071b55; 
-    font-size:13px; 
-    font-weight:850; 
-} 
-
-.s3-health-value { 
-    font-size:19px; 
-    font-weight:950; 
-} 
-
-.s3-table-wrap {
-    width:100%;
-    height:520px;
-    max-height:520px;
-    overflow-y:auto;
-    overflow-x:auto;
-    border:1px solid #8fb4d5;
-    border-radius:4px;
-    box-sizing:border-box;
-}
-
-/* Keep the column headings visible while scrolling through KPI rows */
-.s3-table thead th {
-    position:sticky;
-    top:0;
-    z-index:5;
-} 
-
-.s3-table { 
-    width:100%; 
-    border-collapse:collapse; 
-    table-layout:fixed; 
-    color:#10234c; 
-    font-size:13px; 
-} 
-
-.s3-table .col-sno { 
-    width:7%; 
-} 
-
-.s3-table .col-indicator { 
-    width:40%; 
-} 
-
-.s3-table .col-target { 
-    width:16%; 
-} 
-
-.s3-table .col-actual { 
-    width:17%; 
-} 
-
-.s3-table .col-frequency { 
-    width:20%; 
-} 
-
-.s3-table thead th { 
-    background:#c8e2f8; 
-    color:#102b60; 
-    border:1px solid #9abbd8; 
-    padding:10px 8px; 
-    font-size:14px; 
-    font-weight:900; 
-    text-align:center; 
-    vertical-align:middle; 
-    line-height:1.2; 
-} 
-
-.s3-table tbody td { 
-    border:1px solid #a9c4dc; 
-    padding:8px 9px; 
-    height:36px; 
-    line-height:1.25; 
-    vertical-align:middle; 
-    font-size:13px; 
-} 
-
-.s3-table tbody tr:nth-child(odd) td { 
-    background:#ffffff; 
-} 
-
-.s3-table tbody tr:nth-child(even) td { 
-    background:#f1f8fd; 
-} 
-
-.s3-table tbody td:nth-child(1) { 
-    text-align:center; 
-    font-weight:600; 
-} 
-
-.s3-table tbody td:nth-child(2) { 
-    text-align:left; 
-    font-weight:750; 
-} 
-
-.s3-table tbody td:nth-child(3), 
-.s3-table tbody td:nth-child(4), 
-.s3-table tbody td:nth-child(5) { 
-    text-align:center; 
-} 
-
-.s3-actual-value { 
-    color:#102b60; 
-    font-weight:850; 
-} 
-
-.s3-no-records { 
-    color:#858585; 
-    font-size:12px; 
-    font-weight:750; 
-    font-style:italic; 
-} 
-
-@media(max-width:1000px) { 
-
-    .s3-title { 
-        font-size:18px; 
-    } 
-
-    .s3-table { 
-        min-width:900px; 
-    } 
-
-} 
-
-</style> 
+s3_css = """
+<style>
+.s3-title{width:100%;box-sizing:border-box;padding:8px 10px;background:linear-gradient(90deg,#244f86,#315f98);color:#fff;font-size:12px;font-weight:900;line-height:1.2;border-radius:6px;margin:0 0 8px;letter-spacing:.15px}
+.s3-health-row{width:100%;min-height:38px;display:flex;justify-content:flex-end;align-items:center;gap:5px;padding:3px 4px;margin:0 0 6px;box-sizing:border-box}
+.s3-health-label{color:#071b55;font-size:11px;font-weight:850}
+.s3-health-value{font-size:17px;font-weight:950}
+.s3-table-wrap{width:100%;max-height:520px;overflow-y:auto;overflow-x:hidden;border:1px solid #8faecb;border-radius:4px;background:#fff;scrollbar-width:thin}
+.s3-table{width:100%;border-collapse:collapse;table-layout:fixed;color:#10234c;font-size:11px}
+.s3-table .col-sno{width:7%}.s3-table .col-indicator{width:40%}.s3-table .col-target{width:16%}.s3-table .col-actual{width:17%}.s3-table .col-frequency{width:20%}
+.s3-table thead th{position:sticky;top:0;z-index:3;background:#c8def5;color:#102b60;border:1px solid #91b1cf;padding:9px 6px;font-size:11px;font-weight:900;text-align:center;vertical-align:middle;line-height:1.15}
+.s3-table tbody td{border:1px solid #a9bfd3 !important;padding:7px;height:34px;line-height:1.2;vertical-align:middle;font-size:10.5px;font-weight:650}
+.s3-table tbody tr:nth-child(odd) td{background:#fff !important}.s3-table tbody tr:nth-child(even) td{background:#f0f6fc !important}
+.s3-table tbody td:nth-child(1){text-align:center;font-weight:800}.s3-table tbody td:nth-child(2){text-align:left;font-weight:850}
+.s3-table tbody td:nth-child(3),.s3-table tbody td:nth-child(4),.s3-table tbody td:nth-child(5){text-align:center}
+.s3-actual-value{color:#102b60;font-weight:850}.s3-no-records{color:#858585;font-size:10px;font-weight:750;font-style:italic}
+@media(max-width:1000px){.s3-table{min-width:620px}}
+</style>
 """
 
-st.html(s3_css)
+# Section 3 CSS is injected with the final dashboard render.
+
 
 # ============================================================
+# 27. RENDER SECTION 3
+# ============================================================
+
+
+
+# ============================================================
+# END OF SECTION 3
+# ============================================================
+
+# ============================================================
+# SECTION 4 - DEPARTMENT-WISE PSM HEALTH PERFORMANCE
+# Uses Section 3 KPI calculations and health formula
+# ============================================================
+
+import html
+
+
+# ============================================================
+# 1. CALCULATE DEPARTMENT-WISE PSM HEALTH
+# ============================================================
+
+def s4_calculate_department_health():
+
+    department_scores = []
+    calculation_errors = []
+
+    if not s3_departments:
+        return department_scores, calculation_errors
+
+    for department in s3_departments:
+
+        try:
+
+            # Reuse Section 3 KPI calculation
+            department_results = s3_calculate_all(
+                department,
+                s3_departments
+            )
+
+            # Reuse Section 3 health calculation
+            health, available_count = s3_health_score(
+                department_results
+            )
+
+            if health is None:
+                continue
+
+            department_scores.append({
+                "department": department,
+                "health": float(health),
+                "available_kpis": available_count
+            })
+
+        except Exception as error:
+
+            calculation_errors.append(
+                f"{department}: {str(error)}"
+            )
+
+    # Highest score first
+    department_scores.sort(
+        key=lambda x: x["health"],
+        reverse=True
+    )
+
+    return department_scores, calculation_errors
+
+
+# ============================================================
+# 2. BAR COLOUR CONFIGURATION
+# ============================================================
+
+def s4_bar_color(score):
+    """
+    Department bar-graph colour bands:
+      >70%   = Green
+      50-70% = Yellow
+      <50%   = Red
+    """
+
+    if score > 70:
+        return "#35bd3f"   # Green
+
+    elif score >= 50:
+        return "#f2c400"   # Yellow
+
+    return "#f04444"       # Red
+
+
+# ============================================================
+# 3. DEPARTMENT LABEL FORMATTING
+# ============================================================
+
+def s4_department_label(value):
+    """Return display-friendly labels without changing department keys."""
+
+    normalized = normalize(value)
+
+    abbreviation_labels = {
+        "rmhs": "RMHS",
+        "dri": "DRI",
+        "crm": "CRM",
+        "sms 1": "SMS-1",
+        "sms 2": "SMS-2",
+        "wrm": "WRM",
+        "cpp": "CPP",
+        "csp": "CSP",
+    }
+
+    if normalized in abbreviation_labels:
+        return abbreviation_labels[normalized]
+
+    # Preserve the established display names for other departments.
+    return str(value).strip()
+
+
+# ============================================================
+# 4. BUILD DEPARTMENT-WISE HTML BAR GRAPH
+# ============================================================
+
+def s4_build_bar_chart(department_scores):
+
+    if not department_scores:
+        return """
+        <div class="s4-no-data">
+            <div style="font-size:14px;font-weight:800;">Department-wise performance data unavailable</div>
+            <div style="font-size:10px;margin-top:6px;">No department has sufficient KPI data to calculate its PSM health score.</div>
+        </div>
+        """
+
+    cards_html = ""
+    for item in department_scores:
+        department = html.escape(s4_department_label(item["department"]))
+        score = max(0.0, min(float(item["health"]), 100.0))
+        color = s4_bar_color(score)
+        available = int(item.get("available_kpis", 0))
+        cards_html += f"""
+        <div class="s4-rank-card">
+            <div class="s4-rank-top">
+                <span class="s4-rank-name">{department}</span>
+                <span class="s4-rank-score" style="color:{color};">{score:.0f}%</span>
+            </div>
+            <div class="s4-progress-track">
+                <div class="s4-progress-fill" style="width:{score:.2f}%;background:{color};"></div>
+            </div>
+            <div class="s4-rank-meta">{available} KPI records</div>
+        </div>
+        """
+
+    return f'<div class="s4-ranking-list">{cards_html}</div>'
+
+
+# ============================================================
+# 4. SECTION 4 CSS
+# ============================================================
+
+s4_html = """
+<style>
+.s4-title{width:100%;box-sizing:border-box;padding:8px 10px;margin:0 0 10px;border-radius:6px;background:linear-gradient(90deg,#244f86,#315f98);color:#fff;font-size:12px;font-weight:900;line-height:1.2;letter-spacing:.15px}
+.s4-ranking-list{width:100%;max-height:590px;overflow-y:auto;overflow-x:hidden;padding:2px 1px 4px;box-sizing:border-box;scrollbar-width:thin}
+.s4-rank-card{width:100%;box-sizing:border-box;padding:8px 10px 6px;margin:0 0 7px;border:1px solid #d5e0e8;border-radius:8px;background:linear-gradient(180deg,#fff,#f7fafc);min-height:48px}
+.s4-rank-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px}
+.s4-rank-name{color:#263d55;font-size:10px;font-weight:850;line-height:1.15}
+.s4-rank-score{font-size:10px;font-weight:900;white-space:nowrap}
+.s4-progress-track{width:100%;height:6px;border-radius:10px;background:#e6eaee;overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.08)}
+.s4-progress-fill{height:100%;border-radius:10px;transition:width .25s ease}
+.s4-rank-meta{margin-top:4px;color:#8995a1;font-size:7px;line-height:1;font-weight:600}
+.s4-no-data{width:100%;min-height:180px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;color:#64748b;background:#fafdff;border:1px solid #dce8f5;border-radius:8px;padding:15px;box-sizing:border-box}
+</style>
+"""
+
+
+# ============================================================
+# 5. CALCULATE DEPARTMENT SCORES
+# ============================================================
+
+s4_department_scores, s4_calculation_errors = (
+    s4_calculate_department_health()
+)
+
+
+# ============================================================
+# 6. BUILD GRAPH
+# ============================================================
+
+s4_chart = s4_build_bar_chart(
+    s4_department_scores
+)
+
+
+# ============================================================
+# 7. RENDER SECTION 4
+# ============================================================
+
+
+# ============================================================
+# END OF SECTION 4
+# ============================================================
+
+
+# ============================================================
+# FINAL DASHBOARD RENDERING
+# All data preparation and calculations above finish before any
+# dashboard section is displayed.
+# ============================================================
+
 # Keep the original side-by-side layout shown in the reference image.
 section3_column, section4_column = st.columns(2, gap="small")
 SECTION_PANEL_HEIGHT = 730  # Equal height for both executive panels
@@ -3789,7 +4100,8 @@ SECTION_PANEL_HEIGHT = 730  # Equal height for both executive panels
 # 27. RENDER SECTION 3
 # ============================================================
 
-with section3_column, st.container(border=True):
+with section3_column, st.container(border=True, height=SECTION_PANEL_HEIGHT):
+    st.html(s3_css)
     # SECTION TITLE
 
     st.html(""" 
@@ -3927,301 +4239,6 @@ with section3_column, st.container(border=True):
 # ============================================================
 
 # ============================================================
-# SECTION 4 - DEPARTMENT-WISE PSM HEALTH PERFORMANCE
-# Uses Section 3 KPI calculations and health formula
-# ============================================================
-
-import html
-
-
-# ============================================================
-# 1. CALCULATE DEPARTMENT-WISE PSM HEALTH
-# ============================================================
-
-def s4_calculate_department_health():
-    department_scores = []
-    calculation_errors = []
-
-    if not s3_departments:
-        return department_scores, calculation_errors
-
-    for department in s3_departments:
-
-        try:
-
-            # Reuse Section 3 KPI calculation
-            department_results = s3_calculate_all(
-                department,
-                s3_departments
-            )
-
-            # Reuse Section 3 health calculation
-            health, available_count = s3_health_score(
-                department_results
-            )
-
-            if health is None:
-                continue
-
-            department_scores.append({
-                "department": department,
-                "health": float(health),
-                "available_kpis": available_count
-            })
-
-        except Exception as error:
-
-            calculation_errors.append(
-                f"{department}: {str(error)}"
-            )
-
-            # Highest score first
-    department_scores.sort(
-        key=lambda x: x["health"],
-        reverse=True
-    )
-
-    return department_scores, calculation_errors
-
-
-# ============================================================
-# 2. BAR COLOUR CONFIGURATION
-# ============================================================
-
-def s4_bar_color(score):
-    if score >= 75:
-        return "#63a51f"   # Green
-    elif score >= 50:
-        return "#e9ad24"   # Yellow
-    return "#ed7b24"       # Orange
-
-# ============================================================
-# 3. DEPARTMENT LABEL FORMATTING
-# ============================================================
-
-def s4_department_label(value):
-    """Return display-friendly labels without changing department keys."""
-
-    normalized = normalize(value)
-
-    abbreviation_labels = {
-        "rmhs": "RMHS",
-        "dri": "DRI",
-        "crm": "CRM",
-        "sms 1": "SMS-1",
-        "sms 2": "SMS-2",
-        "wrm": "WRM",
-        "cpp": "CPP",
-        "csp": "CSP",
-    }
-
-    if normalized in abbreviation_labels:
-        return abbreviation_labels[normalized]
-
-        # Preserve the established display names for other departments.
-    return str(value).strip()
-
-
-# ============================================================
-# 4. BUILD DEPARTMENT-WISE HTML BAR GRAPH
-# ============================================================
-
-def s4_build_bar_chart(department_scores):
-    if not department_scores:
-        return """
-        <div class="s4-no-data">
-            Department-wise performance data unavailable
-        </div>
-        """
-
-    progress_rows = ""
-
-    for item in department_scores:
-        department = html.escape(
-            s4_department_label(item["department"])
-        )
-        score = max(0, min(float(item["health"]), 100))
-        available_kpis = int(item.get("available_kpis", 0) or 0)
-        color = s4_bar_color(score)
-
-        progress_rows += f"""
-        <div class="s4-progress-card">
-            <div class="s4-progress-heading">
-                <span class="s4-progress-name">{department}</span>
-                <span class="s4-progress-value" style="color:{color};">
-                    {score:.0f}%
-                </span>
-            </div>
-            <div class="s4-progress-track">
-                <div class="s4-progress-fill"
-                     style="width:{score:.2f}%; background:{color};">
-                </div>
-            </div>
-            <div class="s4-progress-meta">
-                {available_kpis} KPI records
-            </div>
-        </div>
-        """
-
-    return f"""
-    <div class="s4-progress-list">
-        {progress_rows}
-    </div>
-    """
-
-
-# ============================================================
-# 4. SECTION 4 CSS
-# ============================================================
-
-s4_html = """ 
-<style>
-.s4-section {
-    width:100%;
-    box-sizing:border-box;
-    padding:14px;
-    border:1px solid #d0dce9;
-    border-radius:12px;
-    background:#ffffff;
-}
-
-.s4-title {
-    width:100%;
-    box-sizing:border-box;
-    padding:9px 12px;
-    margin-bottom:8px;
-    border-radius:7px;
-    background:#20578f;
-    color:#ffffff;
-    font-size:13px;
-    font-weight:900;
-    line-height:1.2;
-}
-
-/* Horizontal progress-bar rows matching the supplied reference */
-.s4-progress-list {
-    width:100%;
-    height:580px;
-    min-height:580px;
-    max-height:580px;
-    display:block;
-    overflow-y:auto;
-    overflow-x:hidden;
-    box-sizing:border-box;
-    padding:2px 2px 4px 2px;
-}
-
-/* Keep the original card size; do not compress all departments */
-
-.s4-progress-list::-webkit-scrollbar {
-    width:6px;
-}
-.s4-progress-list::-webkit-scrollbar-track {
-    background:#eef3f7;
-    border-radius:6px;
-}
-.s4-progress-list::-webkit-scrollbar-thumb {
-    background:#b9c8d5;
-    border-radius:6px;
-}
-
-.s4-progress-card {
-    width:100%;
-    height:52px;
-    min-height:52px;
-    box-sizing:border-box;
-    margin:0 0 6px 0;
-    padding:8px 9px 6px 9px;
-    display:flex;
-    flex-direction:column;
-    justify-content:center;
-    border:1px solid #dce5ed;
-    border-radius:8px;
-    background:#f7fafc;
-}
-
-.s4-progress-heading {
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    gap:10px;
-    margin-bottom:7px;
-    color:#173b60;
-    font-size:10px;
-    font-weight:800;
-    line-height:1.2;
-}
-
-.s4-progress-name {
-    min-width:0;
-    overflow-wrap:anywhere;
-}
-
-.s4-progress-value {
-    flex:0 0 auto;
-    font-size:10px;
-    font-weight:900;
-    white-space:nowrap;
-}
-
-.s4-progress-track {
-    width:100%;
-    height:8px;
-    overflow:hidden;
-    border-radius:10px;
-    background:#e5ebf0;
-    box-shadow:inset 0 1px 2px rgba(30,50,70,.08);
-}
-
-.s4-progress-fill {
-    height:100%;
-    border-radius:10px;
-    transition:width .3s ease;
-}
-
-.s4-progress-meta {
-    margin-top:4px;
-    color:#8493a1;
-    font-size:7px;
-    line-height:1;
-}
-
-.s4-no-data {
-    width:100%;
-    min-height:160px;
-    display:flex;
-    justify-content:center;
-    align-items:center;
-    text-align:center;
-    color:#64748b;
-    background:#fafdff;
-    border:1px solid #dce8f5;
-    border-radius:8px;
-    padding:15px;
-    box-sizing:border-box;
-}
-</style> 
-"""
-
-# ============================================================
-# 5. CALCULATE DEPARTMENT SCORES
-# ============================================================
-
-s4_department_scores, s4_calculation_errors = (
-    s4_calculate_department_health()
-)
-
-# ============================================================
-# 6. BUILD GRAPH
-# ============================================================
-
-s4_chart = s4_build_bar_chart(
-    s4_department_scores
-)
-
-# ============================================================
-# 7. RENDER SECTION 4
-# ============================================================
 
 with section4_column, st.container(border=True, height=SECTION_PANEL_HEIGHT):
     # CSS AND SECTION HEADING
@@ -4259,10 +4276,6 @@ with section4_column, st.container(border=True, height=SECTION_PANEL_HEIGHT):
     # ============================================================
 # END OF SECTION 4
 # ============================================================
-
-
-
-
 
 # EXISTING MODULE SECTIONS CONTINUE
 # ============================================================
