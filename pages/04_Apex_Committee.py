@@ -1043,974 +1043,6 @@ div[data-testid="stSelectbox"] > div {
 
 </style>
 """, unsafe_allow_html=True)
-# HELPERS
-# ============================================================
-def norm(value):
-    """Normalize text for safe column/department matching."""
-    return re.sub(r"[^a-z0-9]+", "", str(value).strip().lower())
-
-
-def find_col(df, candidates):
-    """Find a column using exact normalized match, then partial match."""
-    if df is None or df.empty:
-        return None
-
-    normalized = {norm(c): c for c in df.columns}
-
-    for candidate in candidates:
-        key = norm(candidate)
-        if key in normalized:
-            return normalized[key]
-
-    for column in df.columns:
-        ckey = norm(column)
-        for candidate in candidates:
-            nkey = norm(candidate)
-            if nkey in ckey or ckey in nkey:
-                return column
-
-    return None
-
-
-def clean_dataframe(df):
-    if df is None or df.empty:
-        return pd.DataFrame()
-
-    out = df.copy()
-    out.columns = [
-        str(c).strip().replace("\n", " ").replace("\r", " ")
-        for c in out.columns
-    ]
-
-    out = out.dropna(how="all").copy()
-
-    for c in out.columns:
-        if out[c].dtype == "object":
-            out[c] = out[c].astype(str).str.strip()
-
-    return out
-
-
-# ============================================================
-# GLOBAL DEPARTMENT FILTER
-# ============================================================
-
-def filter_selected_department(df, selected_department):
-    df = clean_dataframe(df)
-
-    if df.empty:
-        return df
-
-    # ALL DEPARTMENTS = no filtering
-    if selected_department == "All Departments":
-        return df.copy()
-
-    department_col = find_col(
-        df,
-        [
-            "Department",
-            "Departments",
-            "Dept",
-            "Department Name",
-            "Department_Name",
-            "Dept Name",
-            "Dept_Name",
-        ],
-    )
-
-    # If department column does not exist,
-    # return empty for an individual department.
-    if department_col is None:
-        return pd.DataFrame(columns=df.columns)
-
-    department_values = (
-        df[department_col]
-        .fillna("")
-        .astype(str)
-        .str.strip()
-    )
-
-    # Normalize both sides
-    selected_norm = norm(selected_department)
-
-    data_norm = department_values.map(norm)
-
-    # Normal exact match
-    mask = data_norm == selected_norm
-
-    # Additional handling for common department names
-    if selected_norm == "blastfurnace":
-        mask = department_values.str.contains(
-            r"blast\s*[-_/ ]*\s*furnace",
-            case=False,
-            regex=True,
-            na=False,
-        )
-
-    elif selected_norm == "cokeoven":
-        mask = department_values.str.contains(
-            r"coke\s*[-_/ ]*oven",
-            case=False,
-            regex=True,
-            na=False,
-        )
-
-
-    elif selected_norm == "sms1":
-        mask = department_values.str.contains(
-            r"sms\s*[-_/ ]*1",
-            case=False,
-            regex=True,
-            na=False,
-        )
-
-    elif selected_norm == "sms2":
-        mask = department_values.str.contains(
-            r"sms\s*[-_/ ]*2",
-            case=False,
-            regex=True,
-            na=False,
-        )
-
-    elif selected_norm == "centralutility":
-        mask = department_values.str.contains(
-            r"central\s*[-_/ ]*utility",
-            case=False,
-            regex=True,
-            na=False,
-        )
-
-    elif selected_norm == "tubeMill".lower():
-        mask = department_values.str.contains(
-            r"tube\s*[-_/ ]*mill",
-            case=False,
-            regex=True,
-            na=False,
-        )
-
-    elif selected_norm == "pelletbeneficiation":
-        mask = department_values.str.contains(
-            r"pellet.*beneficiation|beneficiation.*pellet",
-            case=False,
-            regex=True,
-            na=False,
-        )
-
-    return df.loc[mask].copy()
-
-
-def load_csv_from_url(url):
-    response = requests.get(
-        url,
-        timeout=30,
-        headers={"User-Agent": "Mozilla/5.0"},
-    )
-    response.raise_for_status()
-
-    # Google export is normally UTF-8 CSV.
-    # Use StringIO so pandas gets a text stream.
-    return pd.read_csv(io.StringIO(response.content.decode("utf-8-sig")))
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def load_google_sheet(gid):
-    """
-    Load ONE exact Google Sheet tab by GID.
-
-    This avoids the previous problem where the code used sheet
-    names and could end up reading the wrong tab.
-    """
-    if not gid:
-        return pd.DataFrame()
-
-    export_url = (
-        f"https://docs.google.com/spreadsheets/d/"
-        f"{SPREADSHEET_ID}/export?format=csv&gid={gid}"
-    )
-
-    try:
-        df = load_csv_from_url(export_url)
-        return clean_dataframe(df)
-    except Exception:
-        # Fallback to Google visualization endpoint.
-        gviz_url = (
-            f"https://docs.google.com/spreadsheets/d/"
-            f"{SPREADSHEET_ID}/gviz/tq?"
-            f"tqx=out:csv&gid={gid}"
-        )
-
-        try:
-            df = load_csv_from_url(gviz_url)
-            return clean_dataframe(df)
-        except Exception:
-            return pd.DataFrame()
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def load_interlock_sheet():
-    """
-    Find and load the real Interlock tab from the Google workbook.
-
-    The Interlock tab is identified by its actual register headers rather
-    than a hard-coded GID. This prevents the dashboard from accidentally
-    reading another tab when the GID is incorrect.
-    """
-    xlsx_url = (
-        f"https://docs.google.com/spreadsheets/d/"
-        f"{SPREADSHEET_ID}/export?format=xlsx"
-    )
-
-    try:
-        response = requests.get(
-            xlsx_url,
-            timeout=30,
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        response.raise_for_status()
-
-        workbook = load_workbook(
-            filename=io.BytesIO(response.content),
-            data_only=True,
-            read_only=True,
-        )
-
-        required_headers = {
-            "sno",
-            "department",
-            "interlockdescription",
-            "datebypassed",
-            "presentstatusactionrequired",
-        }
-
-        for worksheet in workbook.worksheets:
-            rows = worksheet.iter_rows(values_only=True)
-
-            # Look through the first 10 rows for the register header.
-            header_found = None
-            buffered = []
-            for row_number, row in enumerate(rows):
-                buffered.append(row)
-                if row_number >= 9:
-                    break
-
-                normalized_headers = {
-                    re.sub(r"[^a-z0-9]+", "", str(value).strip().lower())
-                    for value in row
-                    if value is not None
-                }
-
-                if required_headers.issubset(normalized_headers):
-                    header_found = row_number
-                    break
-
-            if header_found is None:
-                continue
-
-            all_rows = list(buffered)
-            all_rows.extend(list(rows))
-
-            headers = list(all_rows[header_found])
-            data_rows = all_rows[header_found + 1:]
-
-            # Remove completely blank columns from the header.
-            valid_columns = [
-                i for i, value in enumerate(headers)
-                if value is not None and str(value).strip() != ""
-            ]
-
-            if not valid_columns:
-                continue
-
-            clean_headers = [str(headers[i]).strip() for i in valid_columns]
-            records = []
-
-            for row in data_rows:
-                values = [
-                    row[i] if i < len(row) else None
-                    for i in valid_columns
-                ]
-                if any(
-                    value is not None and str(value).strip() != ""
-                    for value in values
-                ):
-                    records.append(values)
-
-            return clean_dataframe(
-                pd.DataFrame(records, columns=clean_headers)
-            )
-
-    except Exception:
-        return pd.DataFrame()
-
-    return pd.DataFrame()
-
-
-class _AuditLinkParser(HTMLParser):
-    """Extract cell text and real hyperlinks from Google Sheets GViz HTML."""
-
-    def __init__(self):
-        super().__init__()
-        self.rows = []
-        self._row = None
-        self._cell_open = False
-        self._cell_href = ""
-        self._cell_text = []
-        self._in_table = False
-
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        tag = tag.lower()
-
-        if tag == "table":
-            self._in_table = True
-        elif self._in_table and tag == "tr":
-            self._row = []
-        elif self._in_table and tag in ("td", "th") and self._row is not None:
-            self._cell_open = True
-            self._cell_href = ""
-            self._cell_text = []
-        elif self._in_table and tag == "a" and self._cell_open:
-            self._cell_href = attrs.get("href", "") or ""
-
-    def handle_data(self, data):
-        if self._cell_open:
-            self._cell_text.append(data)
-
-    def handle_endtag(self, tag):
-        tag = tag.lower()
-
-        if tag in ("td", "th") and self._cell_open:
-            self._row.append({
-                "text": " ".join(self._cell_text).strip(),
-                "href": self._cell_href.strip(),
-            })
-            self._cell_open = False
-            self._cell_href = ""
-            self._cell_text = []
-        elif tag == "tr" and self._row is not None:
-            self.rows.append(self._row)
-            self._row = None
-        elif tag == "table":
-            self._in_table = False
-
-
-def load_audit_with_links(gid):
-    """Load Audit tab and recover the live Audit Report hyperlinks.
-
-    The Google Sheet uses rich-text hyperlinks in the Audit Report column.
-    We first try XLSX hyperlinks, then GViz HTML, and finally create a
-    row-specific Google Sheet link so a report is never incorrectly shown
-    as 'Not attached' when the report name exists.
-    """
-    df = load_google_sheet(gid)
-    if df.empty or not gid:
-        return df
-
-    df = clean_dataframe(df).copy()
-    url_values = [""] * len(df)
-
-    # Identify the actual Audit Report column from the loaded sheet.
-    audit_report_col = find_col(
-        df,
-        ["Audit Report", "Audit Report Link", "Compliance Report", "Report"],
-    )
-
-    # ------------------------------------------------------------
-    # METHOD 1: XLSX cell hyperlinks
-    # ------------------------------------------------------------
-    xlsx_url = (
-        f"https://docs.google.com/spreadsheets/d/"
-        f"{SPREADSHEET_ID}/export?format=xlsx&gid={gid}"
-    )
-
-    try:
-        response = requests.get(
-            xlsx_url,
-            timeout=30,
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        response.raise_for_status()
-
-        workbook = load_workbook(
-            filename=io.BytesIO(response.content),
-            data_only=False,
-            read_only=False,
-        )
-        ws = workbook.active
-
-        header_row = None
-        report_col_num = None
-
-        for row in ws.iter_rows():
-            for cell in row:
-                value = norm(cell.value)
-                if value in {
-                    "auditreport",
-                    "auditreportlink",
-                    "compliancereport",
-                    "compliancereportlink",
-                    "report",
-                }:
-                    header_row = cell.row
-                    report_col_num = cell.column
-                    break
-            if report_col_num is not None:
-                break
-
-        if report_col_num is not None:
-            for row_no in range((header_row or 1) + 1, ws.max_row + 1):
-                cell = ws.cell(row=row_no, column=report_col_num)
-                url = ""
-
-                if cell.hyperlink:
-                    try:
-                        url = str(cell.hyperlink.target or "").strip()
-                    except Exception:
-                        url = ""
-
-                if not url and isinstance(cell.value, str):
-                    match = re.search(
-                        r'HYPERLINK\s*\(\s*["\'](https?://[^"\']+)["\']',
-                        cell.value,
-                        flags=re.IGNORECASE,
-                    )
-                    if match:
-                        url = match.group(1).strip()
-
-                idx = row_no - (header_row or 1) - 1
-                if 0 <= idx < len(url_values) and url:
-                    url_values[idx] = url
-
-        workbook.close()
-    except Exception:
-        pass
-
-    # ------------------------------------------------------------
-    # METHOD 2: GViz HTML - preserves rich-text hyperlinks
-    # ------------------------------------------------------------
-    try:
-        gviz_html_url = (
-            f"https://docs.google.com/spreadsheets/d/"
-            f"{SPREADSHEET_ID}/gviz/tq?"
-            f"tqx=out:html&gid={gid}"
-        )
-
-        gviz_response = requests.get(
-            gviz_html_url,
-            timeout=30,
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        gviz_response.raise_for_status()
-
-        parser = _AuditLinkParser()
-        parser.feed(gviz_response.text)
-
-        if parser.rows and audit_report_col:
-            report_index = list(df.columns).index(audit_report_col)
-            source_rows = parser.rows[1:]  # first row is the header
-
-            for i, parsed_row in enumerate(source_rows):
-                if i >= len(url_values) or url_values[i]:
-                    continue
-
-                if report_index < len(parsed_row):
-                    href = parsed_row[report_index].get("href", "").strip()
-                    if href:
-                        url_values[i] = href
-    except Exception:
-        pass
-
-    # ------------------------------------------------------------
-    # METHOD 3: if the rich-text URL cannot be exposed by Google,
-    # link directly to the corresponding Audit Report cell.
-    # This keeps the report accessible instead of showing Not attached.
-    # ------------------------------------------------------------
-    if audit_report_col:
-        for i in range(len(df)):
-            if url_values[i]:
-                continue
-
-            report_name = str(df.iloc[i][audit_report_col]).strip()
-            if report_name and report_name.lower() not in {"nan", "none"}:
-                sheet_row = i + 2  # header is row 1
-                url_values[i] = (
-                    f"https://docs.google.com/spreadsheets/d/"
-                    f"{SPREADSHEET_ID}/edit?gid={gid}"
-                    f"&range=E{sheet_row}"
-                )
-
-    df["__COMPLIANCE_REPORT_URL"] = url_values
-    return df
-
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def load_psm_ce_sheet():
-    """
-    Find and load the real PSM CE tab from the Google workbook.
-
-    The PSM CE tab is identified from its actual headers so it does not
-    depend on a possibly incorrect/hard-coded GID.
-    """
-    xlsx_url = (
-        f"https://docs.google.com/spreadsheets/d/"
-        f"{SPREADSHEET_ID}/export?format=xlsx"
-    )
-
-    try:
-        response = requests.get(
-            xlsx_url,
-            timeout=30,
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        response.raise_for_status()
-
-        workbook = load_workbook(
-            filename=io.BytesIO(response.content),
-            data_only=True,
-            read_only=True,
-        )
-
-        required_headers = {
-            "slno",
-            "month",
-            "department",
-            "noofpsmcefailedbreakdown",
-            "complianceofpsmcemo–mechanical–generated",
-            "complianceofpsmcemo–mechanical–completed",
-            "complianceofpsmcemo–e&i–generated",
-            "complianceofpsmcemo–e&i–completed",
-        }
-
-        def normalized_header(value):
-            text = str(value).strip().lower()
-            text = text.replace("–", "-").replace("—", "-")
-            text = text.replace("&", "and")
-            return re.sub(r"[^a-z0-9]+", "", text)
-
-        for worksheet in workbook.worksheets:
-            rows = worksheet.iter_rows(values_only=True)
-            buffered = []
-            header_found = None
-
-            for row_number, row in enumerate(rows):
-                buffered.append(row)
-                if row_number >= 9:
-                    break
-
-                normalized_headers = {
-                    normalized_header(value)
-                    for value in row
-                    if value is not None
-                }
-
-                # Use the distinctive PSM CE headers.  The exact wording
-                # can vary slightly in punctuation, so use key fragments.
-                has_slno = "slno" in normalized_headers
-                has_month = "month" in normalized_headers
-                has_department = "department" in normalized_headers
-                has_failed = any(
-                    "noofpsmcefailedbreakdown" in h
-                    for h in normalized_headers
-                )
-                has_mech_generated = any(
-                    "complianceofpsmcemo" in h
-                    and "mechanical" in h
-                    and "generated" in h
-                    for h in normalized_headers
-                )
-                has_mech_completed = any(
-                    "complianceofpsmcemo" in h
-                    and "mechanical" in h
-                    and "completed" in h
-                    for h in normalized_headers
-                )
-                has_ei_generated = any(
-                    "complianceofpsmcemo" in h
-                    and ("ei" in h or "eandl" in h or "eandi" in h)
-                    and "generated" in h
-                    for h in normalized_headers
-                )
-                has_ei_completed = any(
-                    "complianceofpsmcemo" in h
-                    and ("ei" in h or "eandl" in h or "eandi" in h)
-                    and "completed" in h
-                    for h in normalized_headers
-                )
-
-                if (
-                    has_slno
-                    and has_month
-                    and has_department
-                    and has_failed
-                    and has_mech_generated
-                    and has_mech_completed
-                    and has_ei_generated
-                    and has_ei_completed
-                ):
-                    header_found = row_number
-                    break
-
-            if header_found is None:
-                continue
-
-            all_rows = list(buffered)
-            all_rows.extend(list(rows))
-
-            headers = list(all_rows[header_found])
-            valid_columns = [
-                i for i, value in enumerate(headers)
-                if value is not None and str(value).strip() != ""
-            ]
-
-            if not valid_columns:
-                continue
-
-            clean_headers = [
-                str(headers[i]).strip()
-                for i in valid_columns
-            ]
-            records = []
-
-            for row in all_rows[header_found + 1:]:
-                values = [
-                    row[i] if i < len(row) else None
-                    for i in valid_columns
-                ]
-                if any(
-                    value is not None and str(value).strip() != ""
-                    for value in values
-                ):
-                    records.append(values)
-
-            return clean_dataframe(
-                pd.DataFrame(records, columns=clean_headers)
-            )
-
-    except Exception:
-        return pd.DataFrame()
-
-    return pd.DataFrame()
-
-def load_module(name):
-    """Load the complete module data for all departments."""
-    return load_google_sheet(SHEETS.get(name))
-
-
-def status_counts(df, status_candidates=None):
-    result = {
-        "total": 0,
-        "completed": 0,
-        "ongoing": 0,
-        "pending": 0,
-        "overdue": 0,
-        "open": 0,
-        "closed": 0,
-    }
-
-    if df is None or df.empty:
-        return result
-
-    result["total"] = len(df)
-
-    if status_candidates is None:
-        status_candidates = [
-            "Status",
-            "Current Status",
-            "Action Status",
-            "Completion Status",
-            "Investigation Status",
-            "Recommendation Status",
-        ]
-
-    status_col = find_col(df, status_candidates)
-
-    if status_col is None:
-        return result
-
-    s = (
-        df[status_col]
-        .fillna("")
-        .astype(str)
-        .str.strip()
-        .str.lower()
-    )
-
-    result["completed"] = int(
-        s.str.contains(r"\bcompleted?\b|\bcomplete\b", regex=True).sum()
-    )
-
-    result["ongoing"] = int(
-        s.str.contains(r"ongoing|in progress|in-progress", regex=True).sum()
-    )
-
-    result["pending"] = int(
-        s.str.contains(r"pending", regex=True).sum()
-    )
-
-    result["overdue"] = int(
-        s.str.contains(r"overdue", regex=True).sum()
-    )
-
-    result["open"] = int(
-        s.str.fullmatch(r"open", case=False, na=False).sum()
-    )
-
-    result["closed"] = int(
-        s.str.fullmatch(r"closed", case=False, na=False).sum()
-    )
-
-    return result
-
-
-def make_register(df, id_names, description_names, status_names):
-    if df is None or df.empty:
-        return pd.DataFrame()
-
-    id_col = find_col(df, id_names)
-    desc_col = find_col(df, description_names)
-    status_col = find_col(df, status_names)
-
-    result = pd.DataFrame(index=df.index)
-
-    # -----------------------------
-    # ID / NUMBER
-    # -----------------------------
-    if id_col:
-        result["No."] = (
-            df[id_col]
-            .fillna("")
-            .astype(str)
-            .str.strip()
-        )
-    else:
-        result["No."] = [
-            f"{i + 1:03d}" for i in range(len(df))
-        ]
-
-    # -----------------------------
-    # DESCRIPTION
-    # -----------------------------
-    if desc_col:
-        result["Description"] = (
-            df[desc_col]
-            .fillna("-")
-            .astype(str)
-            .str.strip()
-        )
-    else:
-        result["Description"] = "-"
-
-    # -----------------------------
-    # STATUS
-    # -----------------------------
-    if status_col:
-        result["Status"] = (
-            df[status_col]
-            .fillna("-")
-            .astype(str)
-            .str.strip()
-        )
-    else:
-        result["Status"] = "-"
-
-    return result.reset_index(drop=True)
-
-
-# ============================================================
-# STATUS COLOUR
-# ============================================================
-
-def status_style(value):
-    value = str(value).strip().lower()
-
-    if value in ["completed", "complete", "closed"]:
-        return "color: #008000; font-weight: 800;"
-
-    elif value in ["ongoing", "in progress", "in-progress", "pending"]:
-        return "color: #e67e00; font-weight: 800;"
-
-    elif value in ["overdue", "open"]:
-        return "color: #d71920; font-weight: 800;"
-
-    else:
-        return "color: #333333;"
-
-
-# ============================================================
-# REGISTER DISPLAY
-# ============================================================
-
-def show_register(title, df, id_names, description_names, status_names):
-    st.markdown(
-        f'<div class="section-bar">{title}</div>',
-        unsafe_allow_html=True,
-    )
-
-    register_df = make_register(
-        df,
-        id_names,
-        description_names,
-        status_names,
-    )
-
-    if register_df.empty:
-
-        st.info("No records found.")
-
-    else:
-
-        # Apply colour ONLY to Status column
-        styled_df = (
-            register_df.style
-            .map(
-                status_style,
-                subset=["Status"]
-            )
-        )
-
-        st.dataframe(
-            styled_df,
-            use_container_width=True,
-            hide_index=True,
-            height=260,
-        )
-
-
-def make_moc_register(df):
-    """Build the compact MOC register: MOC No., Description, Type, Status, Remarks."""
-    if df is None or df.empty:
-        return pd.DataFrame()
-
-    moc_no_col = find_col(
-        df,
-        [
-            "MOC No",
-            "MOC No.",
-            "MOC Number",
-            "MOC ID",
-            "Request No",
-            "Request ID",
-            "Sr No",
-            "Sr. No",
-            "Serial No",
-            "ID",
-        ],
-    )
-
-    desc_col = find_col(
-        df,
-        [
-            "Description of Change",
-            "Description of the Change",
-            "MOC Description",
-            "Change Description",
-            "Description",
-        ],
-    )
-
-    type_col = find_col(
-        df,
-        [
-            "Change Type (Permanent/Temporary/Emergency)",
-            "Change Type (Permanent / Temporary / Emergency)",
-            "Change Type",
-            "MOC Change Type",
-            "Type of Change",
-            "Type",
-        ],
-    )
-
-    status_col = find_col(
-        df,
-        [
-            "Status (Open/Close)",
-            "Status (Open / Close)",
-            "Status",
-            "Current Status",
-            "MOC Status",
-        ],
-    )
-
-    remarks_col = find_col(
-        df,
-        [
-            "Remarks",
-            "Remark",
-            "Comments",
-            "Comment",
-        ],
-    )
-
-    result = pd.DataFrame(index=df.index)
-
-    if moc_no_col:
-        result["MOC No."] = (
-            df[moc_no_col].fillna("").astype(str).str.strip()
-        )
-    else:
-        result["MOC No."] = [
-            f"{i + 1:03d}" for i in range(len(df))
-        ]
-
-    result["Description"] = (
-        df[desc_col].fillna("-").astype(str).str.strip()
-        if desc_col else "-"
-    )
-
-    result["Type"] = (
-        df[type_col].fillna("-").astype(str).str.strip()
-        if type_col else "-"
-    )
-
-    result["Status"] = (
-        df[status_col].fillna("-").astype(str).str.strip()
-        if status_col else "-"
-    )
-
-    result["Remarks"] = (
-        df[remarks_col].fillna("-").astype(str).str.strip()
-        if remarks_col else "-"
-    )
-
-    return result.reset_index(drop=True)
-
-
-def show_moc_register(df):
-    st.markdown(
-        '<div class="section-bar">MOC REGISTER</div>',
-        unsafe_allow_html=True,
-    )
-
-    register_df = make_moc_register(df)
-
-    if register_df.empty:
-        st.info("No MOC records found.")
-        return
-
-    styled_df = (
-        register_df.style
-        .map(
-            status_style,
-            subset=["Status"]
-        )
-    )
-
-    st.dataframe(
-        styled_df,
-        use_container_width=True,
-        hide_index=True,
-        height=120,
-        column_config={
-            "MOC No.": st.column_config.TextColumn("MOC No.", width="small"),
-            "Description": st.column_config.TextColumn("Description", width="small"),
-            "Type": st.column_config.TextColumn("Type", width="small"),
-            "Status": st.column_config.TextColumn("Status", width="small"),
-            "Remarks": st.column_config.TextColumn("Remarks", width="small"),
-        },
-    )
-
-
 import re
 import io
 from urllib.parse import quote
@@ -2018,6 +1050,7 @@ from urllib.parse import quote
 import pandas as pd
 import requests
 import streamlit as st
+
 
 # ============================================================
 # 1. PAGE CONFIGURATION
@@ -2043,6 +1076,7 @@ OUTER_PADDING = 14
 
 @st.cache_data(ttl=10, show_spinner=False)
 def load_sheet(sheet_name, header=0):
+
     url = (
         f"https://docs.google.com/spreadsheets/d/{SHEET_ID}"
         f"/gviz/tq?tqx=out:csv&sheet={quote(sheet_name)}"
@@ -2071,6 +1105,7 @@ def load_sheet(sheet_name, header=0):
 # ============================================================
 
 def normalize(value):
+
     if pd.isna(value):
         return ""
 
@@ -2082,6 +1117,7 @@ def normalize(value):
 
 
 def parse_number(value):
+
     if pd.isna(value):
         return None
 
@@ -2094,6 +1130,7 @@ def parse_number(value):
 
 
 def find_column(frame, aliases):
+
     normalized_columns = {
         column: normalize(column)
         for column in frame.columns
@@ -2125,6 +1162,7 @@ def find_column(frame, aliases):
 # ============================================================
 
 def parse_audit_date(value):
+
     """
     Supports:
     9-12th Feb 2026
@@ -2143,7 +1181,7 @@ def parse_audit_date(value):
     if not text:
         return pd.NaT
 
-        # Remove ordinal suffixes.
+    # Remove ordinal suffixes.
     text = re.sub(
         r"(\d+)(st|nd|rd|th)\b",
         r"\1",
@@ -2159,6 +1197,7 @@ def parse_audit_date(value):
     )
 
     if range_match:
+
         ending_day = range_match.group(2)
         month = range_match.group(3)
         year = range_match.group(4)
@@ -2169,7 +1208,7 @@ def parse_audit_date(value):
             errors="coerce"
         )
 
-        # Handle individual dates.
+    # Handle individual dates.
     return pd.to_datetime(
         text,
         dayfirst=True,
@@ -2178,6 +1217,7 @@ def parse_audit_date(value):
 
 
 def extract_latest_jsap_scores(frame):
+
     empty_result = {
         "overall": None,
         "process_safety": None,
@@ -2188,7 +1228,7 @@ def extract_latest_jsap_scores(frame):
     if frame.empty:
         return empty_result
 
-        # --------------------------------------------------------
+    # --------------------------------------------------------
     # IDENTIFY HEADER ROW AND COLUMN POSITIONS
     # --------------------------------------------------------
 
@@ -2220,6 +1260,7 @@ def extract_latest_jsap_scores(frame):
                     break
 
         if len(positions) == len(required_headers):
+
             header_row = r
             column_positions = positions
             break
@@ -2227,7 +1268,7 @@ def extract_latest_jsap_scores(frame):
     if header_row is None:
         return empty_result
 
-        # --------------------------------------------------------
+    # --------------------------------------------------------
     # FIND ALL VALID AUDIT RECORDS
     # --------------------------------------------------------
 
@@ -2243,6 +1284,7 @@ def extract_latest_jsap_scores(frame):
         parsed_date = parse_audit_date(raw_date)
 
         if pd.notna(parsed_date):
+
             audit_records.append({
                 "date": parsed_date,
                 "row": r,
@@ -2252,7 +1294,7 @@ def extract_latest_jsap_scores(frame):
     if not audit_records:
         return empty_result
 
-        # --------------------------------------------------------
+    # --------------------------------------------------------
     # SELECT THE LATEST AUDIT DATE
     # --------------------------------------------------------
 
@@ -2303,11 +1345,12 @@ def extract_latest_jsap_scores(frame):
 # ============================================================
 
 def calculate_status(
-        frame,
-        status_aliases,
-        completed_statuses,
-        allowed_statuses=None
+    frame,
+    status_aliases,
+    completed_statuses,
+    allowed_statuses=None
 ):
+
     if frame.empty:
         return None, 0, 0
 
@@ -2329,6 +1372,7 @@ def calculate_status(
     values = values[values != ""].map(normalize)
 
     if allowed_statuses:
+
         allowed = [
             normalize(item)
             for item in allowed_statuses
@@ -2355,6 +1399,7 @@ def calculate_status(
 # ============================================================
 
 def calculate_jsap_audit(frame):
+
     if frame.empty:
         return None, 0, 0
 
@@ -2447,6 +1492,7 @@ def calculate_jsap_audit(frame):
 # ============================================================
 
 def calculate_internal_audit(frame):
+
     if frame.empty:
         return None, 0, 0
 
@@ -2470,11 +1516,11 @@ def calculate_internal_audit(frame):
     )
 
     audited_mask = (
-            frame[audit_date_column].notna()
-            & audit_dates.ne("")
-            & ~audit_dates.str.lower().isin(
-        ["nan", "none", "n/a"]
-    )
+        frame[audit_date_column].notna()
+        & audit_dates.ne("")
+        & ~audit_dates.str.lower().isin(
+            ["nan", "none", "n/a"]
+        )
     )
 
     audited_rows = frame[audited_mask]
@@ -2489,10 +1535,10 @@ def calculate_internal_audit(frame):
     )
 
     submitted_mask = (
-            reports.ne("")
-            & ~reports.str.lower().isin(
-        ["nan", "none", "n/a"]
-    )
+        reports.ne("")
+        & ~reports.str.lower().isin(
+            ["nan", "none", "n/a"]
+        )
     )
 
     total_submitted = int(submitted_mask.sum())
@@ -2501,8 +1547,8 @@ def calculate_internal_audit(frame):
         return None, total_submitted, 0
 
     percentage = (
-                         total_submitted / total_audited
-                 ) * 100
+        total_submitted / total_audited
+    ) * 100
 
     return percentage, total_submitted, total_audited
 
@@ -2512,6 +1558,7 @@ def calculate_internal_audit(frame):
 # ============================================================
 
 def calculate_incidents(frame):
+
     if frame.empty:
         return None
 
@@ -2527,6 +1574,7 @@ def calculate_incidents(frame):
     )
 
     if incident_column is not None:
+
         values = (
             frame[incident_column]
             .dropna()
@@ -2547,6 +1595,7 @@ def calculate_incidents(frame):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def calculate_kpis():
+
     tab_names = [
         "JSAP",
         "JSAP Audit Compliance",
@@ -2573,7 +1622,7 @@ def calculate_kpis():
 
             sheets[tab] = pd.DataFrame()
 
-            # --------------------------------------------------------
+    # --------------------------------------------------------
     # DYNAMIC LATEST JSAP AUDIT SCORES
     # --------------------------------------------------------
 
@@ -2828,6 +1877,7 @@ st.markdown(
 # ============================================================
 
 def kpi_card(title, value, subtitle, color):
+
     html = (
         f'<div class="kpi-card" style="--accent:{color};">'
         f'<div class="kpi-title">{title}</div>'
@@ -2843,16 +1893,19 @@ def kpi_card(title, value, subtitle, color):
 
 
 def score_text(value):
+
     return f"{value:.1f}" if value is not None else "N/A"
 
 
 def percentage_text(result):
+
     value = result[0]
 
     return f"{value:.1f}%" if value is not None else "N/A"
 
 
 def count_text(value):
+
     return str(value) if value is not None else "N/A"
 
 
@@ -2860,207 +1913,6 @@ def count_text(value):
 # 12. EXECUTIVE PROCESS SAFETY SCORECARD
 # ============================================================
 
-try:
-
-    kpi = calculate_kpis()
-
-    with st.container(border=True):
-
-        # ----------------------------------------------------
-        # SECTION HEADING
-        # ----------------------------------------------------
-
-        st.markdown(
-            '<div class="section-heading">'
-            'EXECUTIVE PROCESS SAFETY SCORECARD'
-            '</div>',
-            unsafe_allow_html=True
-        )
-
-        # ====================================================
-        # ROW 1: FIVE KPI CARDS
-        # ====================================================
-
-        row1 = st.columns(5, gap="small")
-
-        # CARD 1
-
-        with row1[0]:
-            kpi_card(
-                "JSAP Overall Score",
-                score_text(kpi["overall"]),
-                "Unit Overall Score",
-                "#0875e8"
-            )
-
-            # CARD 2
-
-        with row1[1]:
-            kpi_card(
-                "Process Safety Score",
-                score_text(kpi["process_safety"]),
-                "Unit Process Safety Score",
-                "#159b25"
-            )
-
-            # CARD 3
-
-        with row1[2]:
-            kpi_card(
-                "MOC Score",
-                score_text(kpi["moc_score"]),
-                "Unit MOC Score",
-                "#ed1717"
-            )
-
-            # CARD 4
-
-        with row1[3]:
-            result = kpi["jsap_audit"]
-
-            subtitle = (
-                f"{result[1]} / {result[2]} Observations Compliant"
-                if result[0] is not None
-                else "Audit compliance data unavailable"
-            )
-
-            kpi_card(
-                "JSAP Audit Compliance",
-                percentage_text(result),
-                subtitle,
-                "#e7a600"
-            )
-
-            # CARD 5
-
-        with row1[4]:
-            result = kpi["pt"]
-
-            subtitle = (
-                f"{result[1]} / {result[2]} PT Documents Completed"
-                if result[0] is not None
-                else "PT status unavailable"
-            )
-
-            kpi_card(
-                "PT Completed",
-                percentage_text(result),
-                subtitle,
-                "#0097a7"
-            )
-
-            # ====================================================
-        # 14 PX VERTICAL GAP BETWEEN ROWS
-        # ====================================================
-
-        st.markdown(
-            '<div class="kpi-row-gap">&nbsp;</div>',
-            unsafe_allow_html=True
-        )
-
-        # ====================================================
-        # ROW 2: FIVE KPI CARDS
-        # ====================================================
-
-        row2 = st.columns(5, gap="small")
-
-        # CARD 6
-
-        with row2[0]:
-            result = kpi["pha"]
-
-            subtitle = (
-                f"{result[1]} / {result[2]} PHA Studies Completed"
-                if result[0] is not None
-                else "PHA status unavailable"
-            )
-
-            kpi_card(
-                "PHA Completed",
-                percentage_text(result),
-                subtitle,
-                "#f08c00"
-            )
-
-            # CARD 7
-
-        with row2[1]:
-            result = kpi["moc"]
-
-            subtitle = (
-                f"{result[1]} / {result[2]} MOCs Closed"
-                if result[0] is not None
-                else "MOC status unavailable"
-            )
-
-            kpi_card(
-                "MOC Closure",
-                percentage_text(result),
-                subtitle,
-                "#00897b"
-            )
-
-            # CARD 8
-
-        with row2[2]:
-            result = kpi["pssr"]
-
-            subtitle = (
-                f"{result[1]} / {result[2]} PSSR Completed"
-                if result[0] is not None
-                else "PSSR status unavailable"
-            )
-
-            kpi_card(
-                "PSSR Completed",
-                percentage_text(result),
-                subtitle,
-                "#6f42c1"
-            )
-
-            # CARD 9
-
-        with row2[3]:
-            kpi_card(
-                "Process Safety Incidents",
-                count_text(kpi["psi"]),
-                "Total incident records",
-                "#d63384"
-            )
-
-            # CARD 10
-
-        with row2[4]:
-            result = kpi["internal_audit"]
-
-            subtitle = (
-                f"{result[1]} / {result[2]} Departments Submitted"
-                if result[0] is not None
-                else "Audit submission data unavailable"
-            )
-
-            kpi_card(
-                "Internal Audit Compliance",
-                percentage_text(result),
-                subtitle,
-                "#a000a8"
-            )
-
-            # ====================================================
-        # 14 PX BOTTOM GAP INSIDE OUTER BORDER
-        # ====================================================
-
-        st.markdown(
-            '<div class="kpi-bottom-gap">&nbsp;</div>',
-            unsafe_allow_html=True
-        )
-
-
-except Exception as error:
-
-    st.error(
-        "Dashboard error: " + str(error)
-    )
 
 # ============================================================
 # SECTION 2 : MANAGEMENT ATTENTION
@@ -3078,6 +1930,7 @@ import html
 # ============================================================
 
 def ma_load_sheet_options(sheet_names):
+
     errors = []
 
     for sheet_name in sheet_names:
@@ -3111,6 +1964,7 @@ def ma_load_sheet_options(sheet_names):
 # ============================================================
 
 def ma_normalize(value):
+
     if value is None:
         return ""
 
@@ -3128,6 +1982,7 @@ def ma_normalize(value):
 
 
 def ma_find_column(df, aliases):
+
     if df is None or df.empty:
         return None
 
@@ -3158,6 +2013,7 @@ def ma_find_column(df, aliases):
 
 
 def ma_get_value(row, column):
+
     if column is None:
         return ""
 
@@ -3180,6 +2036,7 @@ def ma_get_value(row, column):
 
 
 def ma_is_blank(value):
+
     return ma_normalize(value) in [
         "", "nan", "none", "nat", "n a"
     ]
@@ -3190,6 +2047,7 @@ def ma_is_blank(value):
 # ============================================================
 
 def ma_filter_status(df, aliases, required_status):
+
     if df is None or df.empty:
         return None
 
@@ -3207,6 +2065,7 @@ def ma_filter_status(df, aliases, required_status):
 
 
 def ma_filter_not_completed(df, aliases):
+
     if df is None or df.empty:
         return None
 
@@ -3220,7 +2079,7 @@ def ma_filter_not_completed(df, aliases):
     return df[
         (status != "") &
         (status != "completed")
-        ].copy()
+    ].copy()
 
 
 # ============================================================
@@ -3241,6 +2100,7 @@ ma_pssr = ma_load_sheet_options(["PSSR"])
 ma_psi = ma_load_sheet_options(["PSI"])
 
 ma_audit = ma_load_sheet_options(["Audit"])
+
 
 # ============================================================
 # 5. PT DOCUMENT PENDING APPROVAL
@@ -3278,6 +2138,7 @@ else:
 
     ma_pt_pending = None
 
+
 # ============================================================
 # 6. OPEN PHA RECOMMENDATION
 # ============================================================
@@ -3302,6 +2163,7 @@ ma_pha_name_col = ma_find_column(
         "PHA Recommendations"
     ]
 )
+
 
 # ============================================================
 # 7. OPEN MOC
@@ -3329,6 +2191,7 @@ ma_moc_name_col = ma_find_column(
     ]
 )
 
+
 # ============================================================
 # 8. MOC PENDING APPROVAL
 # ============================================================
@@ -3338,6 +2201,7 @@ ma_moc_pending = ma_filter_status(
     ["Approval Status"],
     "Pending"
 )
+
 
 # ============================================================
 # 9. OVERDUE PSSR
@@ -3367,6 +2231,7 @@ ma_pssr_name_col = ma_find_column(
         "Description"
     ]
 )
+
 
 # ============================================================
 # 10. PENDING INCIDENT INVESTIGATION
@@ -3400,6 +2265,7 @@ ma_psi_name_col = ma_find_column(
         "Incident Details"
     ]
 )
+
 
 # ============================================================
 # 11. INTERNAL AUDIT PENDING
@@ -3438,11 +2304,13 @@ else:
 # ============================================================
 
 def ma_make_table(
-        headers,
-        rows,
-        unavailable=False
+    headers,
+    rows,
+    unavailable=False
 ):
+
     if unavailable:
+
         return (
             '<div class="ma-empty">'
             'Required sheet or column unavailable'
@@ -3450,6 +2318,7 @@ def ma_make_table(
         )
 
     if not rows:
+
         return (
             '<div class="ma-empty">'
             'No pending records'
@@ -3468,6 +2337,7 @@ def ma_make_table(
         body_html += "<tr>"
 
         for cell in row:
+
             body_html += (
                 f"<td>{html.escape(str(cell))}</td>"
             )
@@ -3475,14 +2345,14 @@ def ma_make_table(
         body_html += "</tr>"
 
     return (
-            '<div class="ma-table-wrapper">'
-            '<table class="ma-table">'
-            '<thead><tr>'
-            + header_html +
-            '</tr></thead>'
-            '<tbody>'
-            + body_html +
-            '</tbody></table></div>'
+        '<div class="ma-table-wrapper">'
+        '<table class="ma-table">'
+        '<thead><tr>'
+        + header_html +
+        '</tr></thead>'
+        '<tbody>'
+        + body_html +
+        '</tbody></table></div>'
     )
 
 
@@ -3491,13 +2361,14 @@ def ma_make_table(
 # ============================================================
 
 def ma_make_card(
-        title,
-        dataset,
-        color,
-        headers,
-        row_builder,
-        blank=False
+    title,
+    dataset,
+    color,
+    headers,
+    row_builder,
+    blank=False
 ):
+
     if blank:
 
         count_html = ""
@@ -3530,6 +2401,7 @@ def ma_make_card(
         rows = []
 
         for _, row in dataset.iterrows():
+
             rows.append(
                 row_builder(row, len(rows) + 1)
             )
@@ -3540,15 +2412,15 @@ def ma_make_card(
         )
 
     return (
-            '<div class="ma-card">'
-            '<div class="ma-card-header">'
-            + html.escape(title) +
-            '</div>'
-            '<div class="ma-card-body">'
-            + count_html
-            + table_html +
-            '</div>'
-            '</div>'
+        '<div class="ma-card">'
+        '<div class="ma-card-header">'
+        + html.escape(title) +
+        '</div>'
+        '<div class="ma-card-body">'
+        + count_html
+        + table_html +
+        '</div>'
+        '</div>'
     )
 
 
@@ -3557,6 +2429,7 @@ def ma_make_card(
 # ============================================================
 
 import concurrent.futures
+
 
 # ============================================================
 # 1. KPI CONFIGURATION
@@ -3576,8 +2449,35 @@ S3_KPIS = [
     ("Process Safety Incidents", "0", "Monthly", "zero", 0),
     ("Process Safety Near Misses", "0", "Monthly", "zero", 0),
     ("Process Safety Incident Investigation", "100%", "Monthly", "percentage", 100),
-    ("Process Safety-Related Unplanned Shutdowns", "0", "Monthly", "percentage", 0)
+    ("Process Safety-Related Unplanned Shutdowns", "0", "Monthly", "percentage", 0),
+    ("PSM Execution Quality", "100%", "Monthly", "percentage", 100)
 ]
+
+
+# ============================================================
+# KPI 15 - MANUAL FIELD IMPLEMENTATION DATA
+# ============================================================
+# EDIT ONLY THIS DICTIONARY TO UPDATE KPI 15.
+# Enter actual field implementation as a percentage from 0 to 100.
+# Example: 92 means 92%. Use parent names for grouped departments.
+
+S3_FIELD_IMPLEMENTATION = {
+    "Blast Furnace": 85,
+    "Central Utility": 20,
+    "Coke Oven": 85,
+    "CPP": 15,
+    "CRM": 10,
+    "CSP": 30,
+    "DRI": 60,
+    "Lime Plant": 20,
+    "Pellet & Beneficiation": 10,
+    "Sinter Plant": 10,
+    "SMS-1": 30,
+    "SMS-2": 30,
+    "TUBE MILL": 10,
+    "WRM": 10,
+}
+
 
 S3_SHEET_NAMES = [
     "PHA RECOMENDATION",
@@ -3592,6 +2492,7 @@ S3_SHEET_NAMES = [
     "Barrier Audit",
     "PSI"
 ]
+
 
 # ============================================================
 # 2. DEPARTMENT COLUMN CONFIGURATION
@@ -3677,6 +2578,7 @@ S3_DEPARTMENT_COLUMNS = {
 
 @st.cache_data(ttl=30, show_spinner=False)
 def s3_load_all_sheets():
+
     data = {}
 
     def load_one(sheet_name):
@@ -3693,7 +2595,7 @@ def s3_load_all_sheets():
             return sheet_name, pd.DataFrame()
 
     with concurrent.futures.ThreadPoolExecutor(
-            max_workers=6
+        max_workers=6
     ) as executor:
 
         futures = [
@@ -3702,14 +2604,15 @@ def s3_load_all_sheets():
         ]
 
         for future in concurrent.futures.as_completed(futures):
+
             name, df = future.result()
             data[name] = df
 
-            # PHA spelling fallback
+    # PHA spelling fallback
 
     if data.get(
-            "PHA RECOMENDATION",
-            pd.DataFrame()
+        "PHA RECOMENDATION",
+        pd.DataFrame()
     ).empty:
 
         for alternative in [
@@ -3722,9 +2625,10 @@ def s3_load_all_sheets():
                 alternative_df = load_sheet(alternative)
 
                 if (
-                        alternative_df is not None
-                        and not alternative_df.empty
+                    alternative_df is not None
+                    and not alternative_df.empty
                 ):
+
                     data["PHA RECOMENDATION"] = alternative_df
                     break
 
@@ -3742,6 +2646,7 @@ s3_data = s3_load_all_sheets()
 # ============================================================
 
 def s3_col(df, aliases):
+
     if df is None or df.empty:
         return None
 
@@ -3749,6 +2654,7 @@ def s3_col(df, aliases):
 
 
 def s3_clean(value):
+
     if pd.isna(value):
         return ""
 
@@ -3767,10 +2673,12 @@ def s3_clean(value):
 
 
 def s3_norm(value):
+
     return normalize(str(value))
 
 
 def s3_sheet(name):
+
     return s3_data.get(
         name,
         pd.DataFrame()
@@ -3778,7 +2686,9 @@ def s3_sheet(name):
 
 
 def s3_result(value=None, display=None):
+
     if value is None:
+
         return {
             "value": None,
             "display": "No records available"
@@ -3794,12 +2704,13 @@ def s3_result(value=None, display=None):
 
 
 def s3_percentage(numerator, denominator):
+
     if denominator <= 0:
         return s3_result()
 
     percentage = (
-                         numerator / denominator
-                 ) * 100
+        numerator / denominator
+    ) * 100
 
     return s3_result(
         percentage,
@@ -3808,10 +2719,11 @@ def s3_percentage(numerator, denominator):
 
 
 def s3_status_percentage(
-        df,
-        status_aliases,
-        completed_values
+    df,
+    status_aliases,
+    completed_values
 ):
+
     if df is None or df.empty:
         return s3_result()
 
@@ -3852,6 +2764,7 @@ def s3_status_percentage(
 
 
 def s3_numeric_sum(df, aliases):
+
     if df is None or df.empty:
         return None
 
@@ -3881,72 +2794,36 @@ def s3_numeric_sum(df, aliases):
 # ============================================================
 
 def s3_department_key(value):
+    """
+    Normalized comparison key only.
+    The original Google Sheets spelling/capitalization is retained
+    separately for display in the filter.
+    """
     value = s3_clean(value)
-
     if not value:
         return ""
-
-        # Normalize case and remove punctuation/spaces
-    key = re.sub(
-        r"[^a-z0-9]",
-        "",
-        value.lower()
-    )
-
-    # Blast Furnace grouping
-    if re.fullmatch(
-            r"blastfurnace(?:1|2)?",
-            key
-    ):
-        return "blast furnace"
-
-        # Coke Oven grouping
-    if re.fullmatch(
-            r"cokeoven(?:1|2)?",
-            key
-    ):
-        return "coke oven"
 
     return re.sub(
         r"\s+",
         " ",
-        value.lower().strip()
-    )
+        re.sub(r"[^a-z0-9]+", " ", value.lower())
+    ).strip()
 
 
 def s3_department_display(value):
-    key = s3_department_key(value)
-
-    if key == "blast furnace":
-        return "Blast Furnace"
-
-    if key == "coke oven":
-        return "Coke Oven"
-
-        # Standardize capitalization for display.
-    return " ".join(
-        word.capitalize()
-        for word in str(value).strip().split()
-    )
+    """Preserve the exact department text as entered in Google Sheets."""
+    return s3_clean(value)
 
 
 # ============================================================
 # 6. SPLIT MULTIPLE DEPARTMENTS IN ONE CELL
-#
-# Example:
-# "Coke Oven-2, Blast Furnace-2, Central Utility"
-#
-# Returns:
-# ["Coke Oven", "Blast Furnace", "Central Utility"]
 # ============================================================
 
 def s3_split_departments(value):
     value = s3_clean(value)
-
     if not value:
         return []
 
-        # Split comma-separated department names.
     parts = [
         part.strip()
         for part in value.split(",")
@@ -3954,25 +2831,11 @@ def s3_split_departments(value):
     ]
 
     departments = []
-
     for part in parts:
-
         key = s3_department_key(part)
-
-        # Remove invalid values.
-        if key in [
-            "",
-            "all",
-            "all departments",
-            "nan",
-            "none",
-            "n/a"
-        ]:
+        if key in {"", "all", "all departments", "nan", "none", "n a"}:
             continue
-
-        departments.append(
-            s3_department_display(part)
-        )
+        departments.append(part)
 
     return departments
 
@@ -3982,21 +2845,26 @@ def s3_split_departments(value):
 # ============================================================
 
 def s3_get_department_column(sheet_name, df):
+    """Use only a header that is exactly 'Department' (case-insensitive).
+
+    Area, Department Name, Dept, and other columns must never be used
+    to populate the department filter.
+    """
+
     if df is None or df.empty:
         return None
 
-    aliases = S3_DEPARTMENT_COLUMNS.get(
-        sheet_name,
-        []
-    )
+    for column in df.columns:
+        normalized_header = re.sub(
+            r"[^a-z0-9]+",
+            " ",
+            str(column).strip().lower()
+        ).strip()
 
-    if not aliases:
-        return None
+        if normalized_header == "department":
+            return column
 
-    return s3_col(
-        df,
-        aliases
-    )
+    return None
 
 
 # ============================================================
@@ -4006,43 +2874,53 @@ def s3_get_department_column(sheet_name, df):
 # Does not create a department named "All".
 # ============================================================
 
+def s3_department_group_key(value):
+    """
+    Combine the two sub-departments into their parent filter:
+    Blast Furnace-1/-2 -> Blast Furnace
+    Coke Oven-1/-2 -> Coke Oven
+    All other department names remain independent.
+    """
+    key = s3_department_key(value)
+    key = re.sub(r"\s+", " ", key).strip()
+
+    if re.fullmatch(r"blast furnace(?: 1| 2|-1|-2)", key):
+        return "blast furnace"
+    if re.fullmatch(r"coke oven(?: 1| 2|-1|-2)", key):
+        return "coke oven"
+
+    return key
+
+
 def s3_get_departments(data):
+    """
+    Build department options only from exact Department columns.
+    Keep original source labels, except the explicitly combined parent groups.
+    """
     departments = {}
 
     for sheet_name, df in data.items():
-
         if df is None or df.empty:
             continue
 
-        dept_col = s3_get_department_column(
-            sheet_name,
-            df
-        )
-
+        dept_col = s3_get_department_column(sheet_name, df)
         if dept_col is None:
             continue
 
         for value in df[dept_col].dropna():
-
             for dept in s3_split_departments(value):
+                group_key = s3_department_group_key(dept)
+                if not group_key:
+                    continue
 
-                key = s3_department_key(dept)
+                if group_key == "blast furnace":
+                    departments[group_key] = "Blast Furnace"
+                elif group_key == "coke oven":
+                    departments[group_key] = "Coke Oven"
+                elif group_key not in departments:
+                    departments[group_key] = dept
 
-                if key and key not in departments:
-                    departments[key] = dept
-
-                    # Fixed display names for grouped departments.
-
-    if "blast furnace" in departments:
-        departments["blast furnace"] = "Blast Furnace"
-
-    if "coke oven" in departments:
-        departments["coke oven"] = "Coke Oven"
-
-    return sorted(
-        departments.values(),
-        key=str.casefold
-    )
+    return sorted(departments.values(), key=str.casefold)
 
 
 # ============================================================
@@ -4058,10 +2936,11 @@ def s3_get_departments(data):
 # ============================================================
 
 def s3_filter_department(
-        df,
-        department,
-        sheet_name=None
+    df,
+    department,
+    sheet_name=None
 ):
+
     if df is None or df.empty:
         return pd.DataFrame()
 
@@ -4072,13 +2951,9 @@ def s3_filter_department(
 
         # If sheet name is not supplied, find the
         # department column using standard names.
-        dept_col = s3_col(
-            df,
-            [
-                "Department",
-                "Department Name",
-                "Dept"
-            ]
+        dept_col = s3_get_department_column(
+            "",
+            df
         )
 
     else:
@@ -4091,13 +2966,11 @@ def s3_filter_department(
     if dept_col is None:
         return pd.DataFrame()
 
-    selected_key = s3_department_key(
-        department
-    )
+    selected_key = s3_department_group_key(department)
 
     mask = df[dept_col].apply(
         lambda value: any(
-            s3_department_key(dept) == selected_key
+            s3_department_group_key(dept) == selected_key
             for dept in s3_split_departments(value)
         )
     )
@@ -4110,6 +2983,7 @@ def s3_filter_department(
 # ============================================================
 
 def s3_kpi_1(department):
+
     df = s3_filter_department(
         s3_sheet("PHA RECOMENDATION"),
         department,
@@ -4128,6 +3002,7 @@ def s3_kpi_1(department):
 # ============================================================
 
 def s3_kpi_2(department):
+
     df = s3_filter_department(
         s3_sheet("MOC"),
         department,
@@ -4146,6 +3021,7 @@ def s3_kpi_2(department):
 # ============================================================
 
 def s3_kpi_3(department):
+
     df = s3_filter_department(
         s3_sheet("PSSR"),
         department,
@@ -4168,6 +3044,7 @@ def s3_kpi_3(department):
 # ============================================================
 
 def s3_kpi_4(department):
+
     df = s3_filter_department(
         s3_sheet("Failure Data"),
         department,
@@ -4210,28 +3087,108 @@ def s3_kpi_4(department):
 # ============================================================
 
 def s3_kpi_5(department):
-    df = s3_filter_department(
-        s3_sheet("Interlock"),
-        department,
-        "Interlock"
-    )
+    """
+    Count active / bypassed interlocks for the selected department.
 
-    if df.empty:
+    The Interlock sheet may identify the operating unit under `Area`
+    rather than `Department`. For this KPI only, known plant-area labels
+    are mapped to their parent departments. The global department filter
+    continues to use the exact Department column only.
+    """
+
+    df = s3_sheet("Interlock")
+
+    if df is None or df.empty:
         return s3_result()
 
+    # 1) Find the actual department field if the Interlock sheet has one.
+    dept_col = None
+    for column in df.columns:
+        normalized_header = re.sub(
+            r"[^a-z0-9]+",
+            " ",
+            str(column).strip().lower()
+        ).strip()
+
+        if normalized_header == "department":
+            dept_col = column
+            break
+
+    # 2) If there is no Department column, use Area ONLY inside KPI 5.
+    area_col = None
+    if dept_col is None:
+        area_col = s3_col(df, ["Area", "Plant Area", "Unit", "Location"])
+
+    # 3) Filter to the selected department.
+    if department != "All Departments":
+        selected_key = s3_department_group_key(department)
+
+        if dept_col is not None:
+            df = df[
+                df[dept_col].apply(
+                    lambda value: any(
+                        s3_department_group_key(item) == selected_key
+                        for item in s3_split_departments(value)
+                    )
+                )
+            ].copy()
+
+        elif area_col is not None:
+            # Map area labels in the Interlock sheet to the department
+            # that owns them. Add mappings here only when confirmed by
+            # the plant's reporting structure.
+            area_to_department = {
+                "1000 tpd oxygen plant": "central utility",
+                "1000 tpd oxygen plant ": "central utility",
+                "oxygen plant": "central utility",
+                "beneficiation": "pellet beneficiation",
+                "pellet beneficiation": "pellet beneficiation",
+                "pellet and beneficiation": "pellet beneficiation",
+                "blast furnace": "blast furnace",
+                "blast furnace 1": "blast furnace",
+                "blast furnace 2": "blast furnace",
+                "coke oven": "coke oven",
+                "coke oven 1": "coke oven",
+                "coke oven 2": "coke oven",
+            }
+
+            def area_matches_department(value):
+                area_key = s3_department_key(value)
+                mapped_department = area_to_department.get(area_key)
+
+                if mapped_department is None:
+                    # Also allow an Area cell that already contains the
+                    # department name or a comma-separated department.
+                    return any(
+                        s3_department_group_key(item) == selected_key
+                        for item in s3_split_departments(value)
+                    )
+
+                return s3_department_group_key(mapped_department) == selected_key
+
+            df = df[df[area_col].apply(area_matches_department)].copy()
+
+        else:
+            # Neither Department nor Area is available: do not attribute
+            # records to an arbitrary department.
+            return s3_result()
+
+    if df.empty:
+        return s3_result(
+            0,
+            "0 active safety interlocks"
+        )
+
+    # 4) Read the current status / action field.
     status_col = s3_col(
         df,
         [
             "Present Status / Action Required",
             "Present Status",
             "Action Required",
-            "Status"
+            "Status",
+            "Current Status"
         ]
-    )
-
-    days_col = s3_col(
-        df,
-        ["Days Open", "Days Pending", "Open Days"]
     )
 
     if status_col is None:
@@ -4244,33 +3201,41 @@ def s3_kpi_5(department):
         .str.strip()
     )
 
-    bypass_mask = status_values.str.contains(
-        r"\bbypassed\b",
+    # Count explicit bypasses and bypasses awaiting normalization.
+    # A record marked restored/normalized is not counted as active.
+    active_pattern = (
+        r"\bbypass(?:ed|ing)?\b"
+        r"|due\s+for\s+normalization"
+        r"|normalization\s+pending"
+        r"|pending\s+normalization"
+        r"|awaiting\s+normalization"
+        r"|not\s+normalized"
+        r"|not\s+normalised"
+    )
+
+    active_mask = status_values.str.contains(
+        active_pattern,
         case=False,
+        regex=True,
         na=False
     )
 
-    if days_col is not None:
+    restored_pattern = (
+        r"\brestored\b"
+        r"|\bnormalized\b"
+        r"|\bnormalised\b"
+        r"|normalization\s+completed"
+        r"|normalisation\s+completed"
+    )
 
-        days_open = pd.to_numeric(
-            df[days_col],
-            errors="coerce"
-        )
+    restored_mask = status_values.str.contains(
+        restored_pattern,
+        case=False,
+        regex=True,
+        na=False
+    )
 
-        active_mask = (
-                bypass_mask
-                & (
-                        days_open.gt(0)
-                        | days_open.isna()
-                )
-        )
-
-    else:
-
-        active_mask = bypass_mask
-
-    active_rows = df[active_mask].copy()
-
+    active_rows = df[active_mask & ~restored_mask].copy()
     count = len(active_rows)
 
     if count == 0:
@@ -4279,28 +3244,11 @@ def s3_kpi_5(department):
             "0 active safety interlocks"
         )
 
-    if days_col is not None:
+    # Keep the KPI context concise: show only the active bypass count.
+    display = f"{count} active bypass(es)"
 
-        total_days = pd.to_numeric(
-            active_rows[days_col],
-            errors="coerce"
-        ).fillna(0).sum()
+    return s3_result(count, display)
 
-        display = (
-            f"{count} active bypass(es) "
-            f"({total_days:g} total days open)"
-        )
-
-    else:
-
-        display = (
-            f"{count} active safety interlock bypass(es)"
-        )
-
-    return s3_result(
-        count,
-        display
-    )
 
 
 # ============================================================
@@ -4316,6 +3264,7 @@ def s3_kpi_5(department):
 # ============================================================
 
 def s3_kpi_6(department, expected_departments):
+
     df = s3_sheet("Interlock Bypass")
 
     if df is None or df.empty:
@@ -4386,22 +3335,25 @@ def s3_kpi_6(department, expected_departments):
         ]
 
         if any(
-                value in completed_values
-                for value in statuses
+            value in completed_values
+            for value in statuses
         ):
+
             return 100, "Submitted"
 
         if any(
-                value in partial_values
-                for value in statuses
+            value in partial_values
+            for value in statuses
         ):
+
             return 50, "Partially submitted"
 
         return 0, "Not submitted"
 
-        # Selected department
+    # Selected department
 
     if department != "All Departments":
+
         score, status_text = get_department_score(
             department
         )
@@ -4411,7 +3363,7 @@ def s3_kpi_6(department, expected_departments):
             f"{score:.1f}% ({status_text})"
         )
 
-        # All departments
+    # All departments
 
     if not expected_departments:
         return s3_result()
@@ -4465,6 +3417,7 @@ def s3_kpi_6(department, expected_departments):
 # ============================================================
 
 def s3_kpi_7(department):
+
     df = s3_filter_department(
         s3_sheet("SOC-SOL Deviation"),
         department,
@@ -4489,11 +3442,50 @@ def s3_kpi_7(department):
 # 17. KPI 8 - PSM COMPETENCY & TRAINING
 # ============================================================
 
+def s3_filter_training_department(df, department):
+    """
+    TRAINING-only compatibility filter.
+
+    The department dropdown is still built exclusively from the exact
+    'Department' column. However, the TRAINING sheet may use 'Dept' or
+    'Department Name' as its row-label header. Allow those aliases here
+    so existing training records are not incorrectly discarded.
+    """
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    if department == "All Departments":
+        return df.copy()
+
+    dept_col = s3_col(
+        df,
+        ["Department", "Department Name", "Dept"]
+    )
+
+    if dept_col is None:
+        return pd.DataFrame()
+
+    selected_key = s3_department_group_key(department)
+
+    mask = df[dept_col].apply(
+        lambda value: any(
+            s3_department_group_key(item) == selected_key
+            for item in s3_split_departments(value)
+        )
+    )
+
+    return df[mask].copy()
+
+
 def s3_kpi_8(department):
-    df = s3_filter_department(
-        s3_sheet("TRAINING"),
-        department,
-        "TRAINING"
+
+    training_df = s3_sheet("TRAINING")
+
+    # Use aliases only for filtering this sheet. These aliases do not
+    # add extra values to the global Department dropdown.
+    df = s3_filter_training_department(
+        training_df,
+        department
     )
 
     if df.empty:
@@ -4509,29 +3501,38 @@ def s3_kpi_8(department):
     if any(col is None for col in columns):
         return s3_result()
 
-    total_l08 = pd.to_numeric(
-        df[columns[0]], errors="coerce"
-    ).sum()
+    numeric_columns = [
+        pd.to_numeric(
+            df[column].astype(str).str.replace(",", "", regex=False),
+            errors="coerce"
+        )
+        for column in columns
+    ]
 
-    total_below = pd.to_numeric(
-        df[columns[1]], errors="coerce"
-    ).sum()
+    # Require at least one valid numeric value in the total-employee
+    # columns; otherwise the source data is not sufficient to calculate.
+    if not (
+        numeric_columns[0].notna().any()
+        or numeric_columns[1].notna().any()
+    ):
+        return s3_result()
 
-    completed_l08 = pd.to_numeric(
-        df[columns[2]], errors="coerce"
-    ).sum()
+    total_l08 = numeric_columns[0].sum(min_count=1)
+    total_below = numeric_columns[1].sum(min_count=1)
+    completed_l08 = numeric_columns[2].sum(min_count=1)
+    completed_below = numeric_columns[3].sum(min_count=1)
 
-    completed_below = pd.to_numeric(
-        df[columns[3]], errors="coerce"
-    ).sum()
-
-    total = total_l08 + total_below
-    completed = completed_l08 + completed_below
+    total = (0 if pd.isna(total_l08) else total_l08) + (
+        0 if pd.isna(total_below) else total_below
+    )
+    completed = (0 if pd.isna(completed_l08) else completed_l08) + (
+        0 if pd.isna(completed_below) else completed_below
+    )
 
     if total <= 0:
         return s3_result()
 
-    percentage = completed / total * 100
+    percentage = (completed / total) * 100
 
     return s3_result(
         percentage,
@@ -4544,6 +3545,7 @@ def s3_kpi_8(department):
 # ============================================================
 
 def s3_kpi_9(department):
+
     df = s3_filter_department(
         s3_sheet("JSAP Audit Compliance"),
         department,
@@ -4575,7 +3577,7 @@ def s3_kpi_9(department):
         value
         for value in values
         if s3_norm(value) in (
-                true_values + false_values
+            true_values + false_values
         )
     ]
 
@@ -4598,6 +3600,7 @@ def s3_kpi_9(department):
 # ============================================================
 
 def s3_kpi_10(department):
+
     df = s3_filter_department(
         s3_sheet("Barrier Audit"),
         department,
@@ -4642,6 +3645,7 @@ def s3_kpi_10(department):
 # ============================================================
 
 def s3_kpi_11(department):
+
     df = s3_filter_department(
         s3_sheet("PSI"),
         department,
@@ -4689,6 +3693,7 @@ def s3_kpi_11(department):
 # ============================================================
 
 def s3_kpi_12(department):
+
     df = s3_filter_department(
         s3_sheet("PSI"),
         department,
@@ -4737,6 +3742,7 @@ def s3_kpi_12(department):
 # ============================================================
 
 def s3_kpi_13(department):
+
     df = s3_filter_department(
         s3_sheet("PSI"),
         department,
@@ -4756,7 +3762,49 @@ def s3_kpi_13(department):
 # ============================================================
 
 def s3_kpi_14(department):
+
     return s3_result()
+
+
+# ============================================================
+# 24. KPI 15 - ACTUAL FIELD IMPLEMENTATION (MANUAL DATA)
+# ============================================================
+
+def s3_kpi_15(department):
+    """Return the manually maintained PSM execution quality percentage."""
+
+    manual_values = {}
+
+    for dept_name, raw_value in S3_FIELD_IMPLEMENTATION.items():
+        key = s3_department_group_key(dept_name)
+
+        if raw_value is None or str(raw_value).strip() == "":
+            continue
+
+        try:
+            score = float(raw_value)
+        except (TypeError, ValueError):
+            continue
+
+        manual_values[key] = max(0.0, min(100.0, score))
+
+    if department == "All Departments":
+        values = list(manual_values.values())
+        if not values:
+            return s3_result()
+
+        actual = sum(values) / len(values)
+        return s3_result(
+            actual,
+            f"{actual:.1f}% (average across {len(values)} departments)"
+        )
+
+    selected_key = s3_department_group_key(department)
+    if selected_key not in manual_values:
+        return s3_result()
+
+    actual = manual_values[selected_key]
+    return s3_result(actual, f"{actual:.1f}%")
 
 
 # ============================================================
@@ -4764,6 +3812,7 @@ def s3_kpi_14(department):
 # ============================================================
 
 def s3_calculate_all(department, departments):
+
     functions = [
         s3_kpi_1,
         s3_kpi_2,
@@ -4778,14 +3827,15 @@ def s3_calculate_all(department, departments):
         s3_kpi_11,
         s3_kpi_12,
         s3_kpi_13,
-        s3_kpi_14
+        s3_kpi_14,
+        s3_kpi_15
     ]
 
     results = []
 
     for definition, function in zip(
-            S3_KPIS,
-            functions
+        S3_KPIS,
+        functions
     ):
 
         try:
@@ -4812,43 +3862,89 @@ def s3_calculate_all(department, departments):
 # ============================================================
 
 def s3_health_score(results):
-    scores = []
+    """
+    Weighted overall PSM health score.
+
+    KPI 15 (PSM Execution Quality) receives 30% of the overall score.
+    The other 14 KPIs collectively receive 70%, shared equally among
+    the available existing KPI scores.
+
+    Positive-target percentage KPIs:
+        score = actual / target * 100, capped at 100.
+
+    Zero-target KPIs:
+        lower actual values receive higher scores:
+        score = 100 / (1 + actual).
+
+    Missing KPI records are excluded from the average of the other
+    KPIs. KPI 15 is kept as a separate weighted component.
+    """
+
+    EXECUTION_QUALITY_WEIGHT = 0.30
+    OTHER_KPIS_WEIGHT = 0.70
+    EXECUTION_QUALITY_KPI_NAME = "PSM Execution Quality"
+
+    other_scores = []
+    execution_quality_score = None
 
     for item in results:
-
-        value = item["value"]
+        value = item.get("value")
 
         if value is None:
             continue
 
-        if item["type"] == "percentage":
+        try:
+            actual = float(value)
+        except (TypeError, ValueError):
+            continue
 
-            target = item["target_value"]
+        kpi_type = str(item.get("type", "")).strip().lower()
 
-            if target <= 0:
-                continue
+        try:
+            target = float(item.get("target_value", 0))
+        except (TypeError, ValueError):
+            target = 0.0
 
-            score = min(
-                max(value / target * 100, 0),
-                100
-            )
+        if kpi_type == "percentage" and target > 0:
+            score = (max(actual, 0.0) / target) * 100.0
+            score = min(max(score, 0.0), 100.0)
 
-        elif item["type"] == "zero":
-
-            score = 100 if value <= 0 else 0
+        elif kpi_type == "zero" or (
+            kpi_type == "percentage" and target == 0
+        ):
+            score = 100.0 / (1.0 + max(actual, 0.0))
 
         else:
             continue
 
-        scores.append(score)
+        score = min(max(score, 0.0), 100.0)
 
-    if not scores:
-        return None, 0
+        if item.get("name") == EXECUTION_QUALITY_KPI_NAME:
+            execution_quality_score = score
+        else:
+            other_scores.append(score)
 
-    return sum(scores) / len(scores), len(scores)
+    # KPI 15 is the main weighted component. If it is unavailable,
+    # return no overall score rather than silently ignoring its weight.
+    if execution_quality_score is None:
+        return None, len(other_scores)
+
+    if not other_scores:
+        return round(execution_quality_score, 1), 1
+
+    other_kpis_average = sum(other_scores) / len(other_scores)
+
+    overall_score = (
+        execution_quality_score * EXECUTION_QUALITY_WEIGHT
+        + other_kpis_average * OTHER_KPIS_WEIGHT
+    )
+
+    return round(overall_score, 1), len(other_scores) + 1
+
 
 
 def s3_health_color(score):
+
     if score is None:
         return "#64748b"
 
@@ -4903,33 +3999,34 @@ def ma_make_health_donut():
             "<br>Equal weightage"
         )
 
-    return f""" 
-    <div class="ma-card"> 
-        <div class="ma-card-header"> 
-            Overall PSM Implementation Health 
-        </div> 
-        <div class="ma-card-body ma-health-body"> 
-            <div class="ma-donut" 
-                 style="background:conic-gradient({arc_colour} 0% {score:.3f}%, #e8edf4 {score:.3f}% 100%);"> 
-                <div class="ma-donut-inner"> 
-                    <div class="ma-donut-score" style="color:{arc_colour};">{score_text}</div> 
-                    <div class="ma-donut-label">PLANT HEALTH</div> 
-                </div> 
-            </div> 
-            <div class="ma-health-note">{note}</div> 
-        </div> 
-    </div> 
+    return f"""
+    <div class="ma-card">
+        <div class="ma-card-header">
+            Overall PSM Implementation Health
+        </div>
+        <div class="ma-card-body ma-health-body">
+            <div class="ma-donut"
+                 style="background:conic-gradient({arc_colour} 0% {score:.3f}%, #e8edf4 {score:.3f}% 100%);">
+                <div class="ma-donut-inner">
+                    <div class="ma-donut-score" style="color:{arc_colour};">{score_text}</div>
+                    <div class="ma-donut-label">PLANT HEALTH</div>
+                </div>
+            </div>
+            <div class="ma-health-note">{note}</div>
+        </div>
+    </div>
     """
-
 
 # 14. PREPARE EIGHT CARDS
 # ============================================================
 
 ma_cards = []
 
+
 # CARD 1 - OVERALL PSM IMPLEMENTATION HEALTH
 
 ma_cards.append(ma_make_health_donut())
+
 
 # CARD 2 - PT DOCUMENT PENDING APPROVAL
 
@@ -4951,6 +4048,7 @@ ma_cards.append(
     )
 )
 
+
 # CARD 3 - OPEN PHA RECOMMENDATION
 
 ma_cards.append(
@@ -4970,6 +4068,7 @@ ma_cards.append(
         ]
     )
 )
+
 
 # CARD 4 - OPEN MOC
 
@@ -4991,6 +4090,7 @@ ma_cards.append(
     )
 )
 
+
 # CARD 5 - MOC PENDING APPROVAL
 
 ma_cards.append(
@@ -5011,6 +4111,7 @@ ma_cards.append(
     )
 )
 
+
 # CARD 6 - OVERDUE PSSR
 
 ma_cards.append(
@@ -5030,6 +4131,7 @@ ma_cards.append(
         ]
     )
 )
+
 
 # CARD 7 - PENDING INCIDENT INVESTIGATION
 
@@ -5053,6 +4155,7 @@ ma_cards.append(
     )
 )
 
+
 # CARD 8 - INTERNAL AUDIT PENDING
 
 ma_cards.append(
@@ -5073,642 +4176,504 @@ ma_cards.append(
     )
 )
 
+
 # ============================================================
 # 15. SECTION 2 CSS
 # ============================================================
 
-ma_section_html = """ 
-
-<style> 
-
-/* MAIN SECTION */ 
-
-.ma-section { 
-    width:100%; 
-    box-sizing:border-box; 
-    padding:14px; 
-    margin-top:16px; 
-    border:1px solid #d0dce9; 
-    border-radius:12px; 
-    background:#ffffff; 
-} 
-
-
-/* SECTION TITLE */ 
-
-.ma-section-title { 
-    width:100%; 
-    box-sizing:border-box; 
-    padding:9px 14px; 
-    margin-bottom:14px; 
-    border-radius:8px; 
-
-    /* MATCHED WITH SECTION 1 TITLE BLUE */ 
-
-    background:linear-gradient( 
-        90deg, 
-        #b8def8, 
-        #a9d8f5 
-    ); 
-
-    color:#071b55; 
-    font-size:21px; 
-    font-weight:900; 
-    line-height:1.2; 
-} 
-
-
-/* GRID */ 
-
-.ma-grid { 
-    width:100%; 
-    display:grid; 
-    grid-template-columns:repeat(4,minmax(0,1fr)); 
-    gap:14px; 
-    align-items:stretch; 
-} 
-
-
-/* CARD */ 
-
-.ma-card { 
-    width:100%; 
-    height:354px; 
-    min-width:0; 
-    box-sizing:border-box; 
-    border:1px solid #b7cee5; 
-    border-radius:12px; 
-    background:#fafdff; 
-    overflow:hidden; 
-    display:flex; 
-    flex-direction:column; 
-} 
-
-
-/* CARD HEADER */ 
-
-.ma-card-header { 
-    height:47px; 
-    min-height:47px; 
-    flex-shrink:0; 
-    box-sizing:border-box; 
-    display:flex; 
-    align-items:center; 
-    justify-content:center; 
-    text-align:center; 
-    padding:5px 8px; 
-    background:linear-gradient( 
-        90deg, 
-        #eaf4ff, 
-        #deedff 
-    ); 
-    color:#071b55; 
-    font-size:15px; 
-    font-weight:850; 
-    line-height:1.15; 
-} 
-
-
-/* CARD BODY */ 
-
-.ma-card-body { 
-    flex:1; 
-    min-height:0; 
-    box-sizing:border-box; 
-    padding:8px 9px 9px 9px; 
-    display:flex; 
-    flex-direction:column; 
-    overflow:hidden; 
-    background:#fafdff; 
-} 
-
-
-/* KPI NUMBER */ 
-
-.ma-count { 
-    height:73px; 
-    min-height:73px; 
-    flex-shrink:0; 
-    display:flex; 
-    align-items:center; 
-    justify-content:center; 
-    font-size:48px; 
-    font-weight:900; 
-    line-height:1; 
-    background:#f4f9ff; 
-    border-radius:8px; 
-    margin-bottom:5px; 
-} 
-
-
-/* TABLE CONTAINER */ 
-
-.ma-table-wrapper { 
-    width:100%; 
-    flex:1; 
-    min-height:0; 
-    overflow-x:hidden; 
-    overflow-y:auto; 
-    border:1px solid #d5e3f2; 
-    border-radius:8px; 
-    background:#ffffff; 
+ma_section_html = """
+
+<style>
+
+/* MAIN SECTION */
+
+.ma-section {
+    width:100%;
+    box-sizing:border-box;
+    padding:14px;
+    margin-top:16px;
+    border:1px solid #d0dce9;
+    border-radius:12px;
+    background:#ffffff;
+}
+
+
+/* SECTION TITLE */
+
+.ma-section-title {
+    width:100%;
+    box-sizing:border-box;
+    padding:9px 14px;
+    margin-bottom:14px;
+    border-radius:8px;
+
+    /* MATCHED WITH SECTION 1 TITLE BLUE */
+
+    background:linear-gradient(
+        90deg,
+        #b8def8,
+        #a9d8f5
+    );
+
+    color:#071b55;
+    font-size:21px;
+    font-weight:900;
+    line-height:1.2;
+}
+
+
+/* GRID */
+
+.ma-grid {
+    width:100%;
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:14px;
+    align-items:stretch;
+}
+
+
+/* CARD */
+
+.ma-card {
+    width:100%;
+    height:354px;
+    min-width:0;
+    box-sizing:border-box;
+    border:1px solid #b7cee5;
+    border-radius:12px;
+    background:#fafdff;
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+}
+
+
+/* CARD HEADER */
+
+.ma-card-header {
+    height:47px;
+    min-height:47px;
+    flex-shrink:0;
+    box-sizing:border-box;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    padding:5px 8px;
+    background:linear-gradient(
+        90deg,
+        #eaf4ff,
+        #deedff
+    );
+    color:#071b55;
+    font-size:15px;
+    font-weight:850;
+    line-height:1.15;
+}
+
+
+/* CARD BODY */
+
+.ma-card-body {
+    flex:1;
+    min-height:0;
+    box-sizing:border-box;
+    padding:8px 9px 9px 9px;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+    background:#fafdff;
+}
+
+
+/* KPI NUMBER */
+
+.ma-count {
+    height:73px;
+    min-height:73px;
+    flex-shrink:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:48px;
+    font-weight:900;
+    line-height:1;
+    background:#f4f9ff;
+    border-radius:8px;
+    margin-bottom:5px;
+}
+
+
+/* TABLE CONTAINER */
+
+.ma-table-wrapper {
+    width:100%;
+    flex:1;
+    min-height:0;
+    overflow-x:hidden;
+    overflow-y:auto;
+    border:1px solid #d5e3f2;
+    border-radius:8px;
+    background:#ffffff;
 
-    scrollbar-width:none; 
-    -ms-overflow-style:none; 
-} 
+    scrollbar-width:none;
+    -ms-overflow-style:none;
+}
 
 
-/* HIDE SCROLLBAR */ 
+/* HIDE SCROLLBAR */
 
-.ma-table-wrapper::-webkit-scrollbar { 
-    display:none; 
-    width:0; 
-    height:0; 
-} 
+.ma-table-wrapper::-webkit-scrollbar {
+    display:none;
+    width:0;
+    height:0;
+}
 
 
-/* TABLE */ 
+/* TABLE */
 
-.ma-table { 
-    width:100%; 
-    border-collapse:collapse; 
-    table-layout:auto; 
-    font-size:11.5px; 
-    color:#111827; 
-} 
-
-
-/* TABLE HEADER */ 
-
-.ma-table th { 
-    background:#e6f1ff; 
-    color:#102b60; 
-    font-weight:850; 
-    padding:8px 5px; 
-    text-align:center; 
-    border:1px solid #d5e3f2; 
-    position:sticky; 
-    top:0; 
-    z-index:2; 
-} 
-
-
-/* TABLE CELLS */ 
-
-.ma-table td { 
-    padding:7px 6px; 
-    border:1px solid #e0eaf4; 
-    text-align:center; 
-    vertical-align:middle; 
-    line-height:1.25; 
-    overflow-wrap:anywhere; 
-    background:#ffffff; 
-} 
-
-
-/* ALTERNATE ROW */ 
-
-.ma-table tbody tr:nth-child(even) td { 
-    background:#f3f8fe; 
-} 
-
-
-/* EMPTY TABLE */ 
-
-.ma-empty { 
-    flex:1; 
-    min-height:40px; 
-    display:flex; 
-    align-items:center; 
-    justify-content:center; 
-    text-align:center; 
-    color:#64748b; 
-    font-size:12px; 
-    font-weight:600; 
-    border:1px solid #dce8f5; 
-    border-radius:8px; 
-    padding:8px; 
-    background:#f7fbff; 
-} 
-
-
-/* BLANK HEALTH CARD */ 
-
-.ma-blank-body { 
-    flex:1; 
-    min-height:0; 
-    background:#fafdff; 
-} 
-
-
-/* RESPONSIVE */ 
-
-@media(max-width:1100px) { 
-
-    .ma-grid { 
-        grid-template-columns:repeat(2,minmax(0,1fr)); 
-    } 
-
-} 
-
-@media(max-width:600px) { 
-
-    .ma-grid { 
-        grid-template-columns:1fr; 
-    } 
-
-} 
-
-
-/* OVERALL PLANT PSM HEALTH DONUT */ 
-.ma-health-body { 
-    align-items:center; 
-    justify-content:center; 
-    gap:12px; 
-    background:#fafdff; 
-} 
-.ma-donut { 
-    width:155px; 
-    height:155px; 
-    min-width:155px; 
-    border-radius:50%; 
-    display:flex; 
-    align-items:center; 
-    justify-content:center; 
-} 
-.ma-donut-inner { 
-    width:119px; 
-    height:119px; 
-    border-radius:50%; 
-    background:#ffffff; 
-    display:flex; 
-    flex-direction:column; 
-    align-items:center; 
-    justify-content:center; 
-} 
-.ma-donut-score { 
-    font-size:27px; 
-    font-weight:950; 
-    line-height:1.2; 
-} 
-.ma-donut-label { 
-    color:#64748b; 
-    font-size:10px; 
-    font-weight:850; 
-    letter-spacing:1px; 
-    margin-top:3px; 
-} 
-.ma-health-note { 
-    color:#526174; 
-    font-size:11px; 
-    font-weight:650; 
-    line-height:1.5; 
-    text-align:center; 
-} 
-
-</style> 
-
-
-<div class="ma-section"> 
-
-    <div class="ma-section-title"> 
-        MANAGEMENT ATTENTION 
-    </div> 
-
-    <div class="ma-grid"> 
-
-        {CARD_1} 
-        {CARD_2} 
-        {CARD_3} 
-        {CARD_4} 
-        {CARD_5} 
-        {CARD_6} 
-        {CARD_7} 
-        {CARD_8} 
-
-    </div> 
-
-</div> 
+.ma-table {
+    width:100%;
+    border-collapse:collapse;
+    table-layout:auto;
+    font-size:11.5px;
+    color:#111827;
+}
+
+
+/* TABLE HEADER */
+
+.ma-table th {
+    background:#e6f1ff;
+    color:#102b60;
+    font-weight:850;
+    padding:8px 5px;
+    text-align:center;
+    border:1px solid #d5e3f2;
+    position:sticky;
+    top:0;
+    z-index:2;
+}
+
+
+/* TABLE CELLS */
+
+.ma-table td {
+    padding:7px 6px;
+    border:1px solid #e0eaf4;
+    text-align:center;
+    vertical-align:middle;
+    line-height:1.25;
+    overflow-wrap:anywhere;
+    background:#ffffff;
+}
+
+
+/* ALTERNATE ROW */
+
+.ma-table tbody tr:nth-child(even) td {
+    background:#f3f8fe;
+}
+
+
+/* EMPTY TABLE */
+
+.ma-empty {
+    flex:1;
+    min-height:40px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    color:#64748b;
+    font-size:12px;
+    font-weight:600;
+    border:1px solid #dce8f5;
+    border-radius:8px;
+    padding:8px;
+    background:#f7fbff;
+}
+
+
+/* BLANK HEALTH CARD */
+
+.ma-blank-body {
+    flex:1;
+    min-height:0;
+    background:#fafdff;
+}
+
+
+/* RESPONSIVE */
+
+@media(max-width:1100px) {
+
+    .ma-grid {
+        grid-template-columns:repeat(2,minmax(0,1fr));
+    }
+
+}
+
+@media(max-width:600px) {
+
+    .ma-grid {
+        grid-template-columns:1fr;
+    }
+
+}
+
+
+/* OVERALL PLANT PSM HEALTH DONUT */
+.ma-health-body {
+    align-items:center;
+    justify-content:center;
+    gap:12px;
+    background:#fafdff;
+}
+.ma-donut {
+    width:155px;
+    height:155px;
+    min-width:155px;
+    border-radius:50%;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+}
+.ma-donut-inner {
+    width:119px;
+    height:119px;
+    border-radius:50%;
+    background:#ffffff;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+}
+.ma-donut-score {
+    font-size:27px;
+    font-weight:950;
+    line-height:1.2;
+}
+.ma-donut-label {
+    color:#64748b;
+    font-size:10px;
+    font-weight:850;
+    letter-spacing:1px;
+    margin-top:3px;
+}
+.ma-health-note {
+    color:#526174;
+    font-size:11px;
+    font-weight:650;
+    line-height:1.5;
+    text-align:center;
+}
+
+</style>
+
+
+<div class="ma-section">
+
+    <div class="ma-section-title">
+        MANAGEMENT ATTENTION
+    </div>
+
+    <div class="ma-grid">
+
+        {CARD_1}
+        {CARD_2}
+        {CARD_3}
+        {CARD_4}
+        {CARD_5}
+        {CARD_6}
+        {CARD_7}
+        {CARD_8}
+
+    </div>
+
+</div>
 
 """
+
 
 # ============================================================
 # 16. INSERT EIGHT CARDS
 # ============================================================
 
 for i, card_html in enumerate(ma_cards, start=1):
+
     ma_section_html = ma_section_html.replace(
         "{CARD_" + str(i) + "}",
         card_html
     )
 
+
 # ============================================================
 # 17. FINAL RENDERING
 # ============================================================
 
-st.html(ma_section_html)
+# Section 2 rendering is deferred until all dashboard data is prepared.
+
 
 # ============================================================
 # 26. CSS
 # ============================================================
 
-s3_css = """ 
-<style> 
+s3_css = """
+<style>
 
-.s3-title { 
-    width:100%; 
-    box-sizing:border-box; 
-    padding:10px 16px; 
-    background:linear-gradient(90deg,#b9ddf7,#a6d5f2); 
-    color:#071b55; 
-    font-size:22px; 
-    font-weight:900; 
-    line-height:1.25; 
-    border-radius:7px; 
-    margin-bottom:8px; 
-} 
+.s3-title {
+    width:100%;
+    box-sizing:border-box;
+    padding:10px 16px;
+    background:linear-gradient(90deg,#b9ddf7,#a6d5f2);
+    color:#071b55;
+    font-size:22px;
+    font-weight:900;
+    line-height:1.25;
+    border-radius:7px;
+    margin-bottom:8px;
+}
 
-.s3-health-row { 
-    width:100%; 
-    min-height:42px; 
-    display:flex; 
-    justify-content:flex-end; 
-    align-items:center; 
-    gap:6px; 
-    padding:5px 8px; 
-    margin:4px 0 8px 0; 
-    box-sizing:border-box; 
-} 
+.s3-health-row {
+    width:100%;
+    min-height:42px;
+    display:flex;
+    justify-content:flex-end;
+    align-items:center;
+    gap:6px;
+    padding:5px 8px;
+    margin:4px 0 8px 0;
+    box-sizing:border-box;
+}
 
-.s3-health-label { 
-    color:#071b55; 
-    font-size:13px; 
-    font-weight:850; 
-} 
+.s3-health-label {
+    color:#071b55;
+    font-size:13px;
+    font-weight:850;
+}
 
-.s3-health-value { 
-    font-size:19px; 
-    font-weight:950; 
-} 
+.s3-health-value {
+    font-size:19px;
+    font-weight:950;
+}
 
-.s3-table-wrap { 
-    width:100%; 
-    overflow-x:auto; 
-    border:1px solid #8fb4d5; 
-    border-radius:4px; 
-} 
+.s3-table-wrap {
+    width:100%;
+    overflow-x:auto;
+    border:1px solid #8fb4d5;
+    border-radius:4px;
+}
 
-.s3-table { 
-    width:100%; 
-    border-collapse:collapse; 
-    table-layout:fixed; 
-    color:#10234c; 
-    font-size:13px; 
-} 
+.s3-table {
+    width:100%;
+    border-collapse:collapse;
+    table-layout:fixed;
+    color:#10234c;
+    font-size:13px;
+}
 
-.s3-table .col-sno { 
-    width:7%; 
-} 
+.s3-table .col-sno {
+    width:7%;
+}
 
-.s3-table .col-indicator { 
-    width:40%; 
-} 
+.s3-table .col-indicator {
+    width:40%;
+}
 
-.s3-table .col-target { 
-    width:16%; 
-} 
+.s3-table .col-target {
+    width:16%;
+}
 
-.s3-table .col-actual { 
-    width:17%; 
-} 
+.s3-table .col-actual {
+    width:17%;
+}
 
-.s3-table .col-frequency { 
-    width:20%; 
-} 
+.s3-table .col-frequency {
+    width:20%;
+}
 
-.s3-table thead th { 
-    background:#c8e2f8; 
-    color:#102b60; 
-    border:1px solid #9abbd8; 
-    padding:10px 8px; 
-    font-size:14px; 
-    font-weight:900; 
-    text-align:center; 
-    vertical-align:middle; 
-    line-height:1.2; 
-} 
+.s3-table thead th {
+    background:#c8e2f8;
+    color:#102b60;
+    border:1px solid #9abbd8;
+    padding:10px 8px;
+    font-size:14px;
+    font-weight:900;
+    text-align:center;
+    vertical-align:middle;
+    line-height:1.2;
+}
 
-.s3-table tbody td { 
-    border:1px solid #a9c4dc; 
-    padding:8px 9px; 
-    height:36px; 
-    line-height:1.25; 
-    vertical-align:middle; 
-    font-size:13px; 
-} 
+.s3-table tbody td {
+    border:1px solid #a9c4dc;
+    padding:8px 9px;
+    height:36px;
+    line-height:1.25;
+    vertical-align:middle;
+    font-size:13px;
+}
 
-.s3-table tbody tr:nth-child(odd) td { 
-    background:#ffffff; 
-} 
+.s3-table tbody tr:nth-child(odd) td {
+    background:#ffffff;
+}
 
-.s3-table tbody tr:nth-child(even) td { 
-    background:#f1f8fd; 
-} 
+.s3-table tbody tr:nth-child(even) td {
+    background:#f1f8fd;
+}
 
-.s3-table tbody td:nth-child(1) { 
-    text-align:center; 
-    font-weight:600; 
-} 
+.s3-table tbody td:nth-child(1) {
+    text-align:center;
+    font-weight:600;
+}
 
-.s3-table tbody td:nth-child(2) { 
-    text-align:left; 
-    font-weight:750; 
-} 
+.s3-table tbody td:nth-child(2) {
+    text-align:left;
+    font-weight:750;
+}
 
-.s3-table tbody td:nth-child(3), 
-.s3-table tbody td:nth-child(4), 
-.s3-table tbody td:nth-child(5) { 
-    text-align:center; 
-} 
+.s3-table tbody td:nth-child(3),
+.s3-table tbody td:nth-child(4),
+.s3-table tbody td:nth-child(5) {
+    text-align:center;
+}
 
-.s3-actual-value { 
-    color:#102b60; 
-    font-weight:850; 
-} 
+.s3-actual-value {
+    color:#102b60;
+    font-weight:850;
+}
 
-.s3-no-records { 
-    color:#858585; 
-    font-size:12px; 
-    font-weight:750; 
-    font-style:italic; 
-} 
+.s3-no-records {
+    color:#858585;
+    font-size:12px;
+    font-weight:750;
+    font-style:italic;
+}
 
-@media(max-width:1000px) { 
+@media(max-width:1000px) {
 
-    .s3-title { 
-        font-size:18px; 
-    } 
+    .s3-title {
+        font-size:18px;
+    }
 
-    .s3-table { 
-        min-width:900px; 
-    } 
+    .s3-table {
+        min-width:900px;
+    }
 
-} 
+}
 
-</style> 
+</style>
 """
 
-st.html(s3_css)
+# Section 3 CSS is injected with the final dashboard render.
+
 
 # ============================================================
 # 27. RENDER SECTION 3
 # ============================================================
 
-with st.container(border=True):
-    # SECTION TITLE
 
-    st.html(""" 
-        <div class="s3-title"> 
-            PSM LEADING VS LAGGING INDICATORS MATRIX 
-        </div> 
-    """)
-
-    # Reuse the standardized department list built above for the plant donut.
-
-    # DEPARTMENT FILTER - NO REFRESH BUTTON
-
-    filter_space, filter_widget = st.columns(
-        [7, 3],
-        vertical_alignment="center"
-    )
-
-    with filter_widget:
-
-        selected_department = st.selectbox(
-            "Department",
-            options=[
-                        "All Departments"
-                    ] + s3_departments,
-            index=0,
-            key="s3_department_filter",
-            label_visibility="collapsed"
-        )
-
-        # CALCULATE KPIs
-
-    s3_results = s3_calculate_all(
-        selected_department,
-        s3_departments
-    )
-
-    # OVERALL HEALTH SCORE
-
-    health, available_count = s3_health_score(
-        s3_results
-    )
-
-    health_colour = s3_health_color(
-        health
-    )
-
-    if health is None:
-        health_display = "No records available"
-    else:
-        health_display = f"{health:.1f}%"
-
-    st.html(f""" 
-        <div class="s3-health-row"> 
-
-            <span class="s3-health-label"> 
-                Overall PSM Implementation Health: 
-            </span> 
-
-            <span class="s3-health-value" 
-                  style="color:{health_colour};"> 
-                {html.escape(health_display)} 
-            </span> 
-
-        </div> 
-    """)
-
-    # BUILD TABLE ROWS
-
-    table_rows = ""
-
-    for index, item in enumerate(
-            s3_results,
-            start=1
-    ):
-
-        if item["value"] is None:
-
-            actual_html = (
-                '<span class="s3-no-records">'
-                'No records available'
-                '</span>'
-            )
-
-        else:
-
-            actual_html = (
-                    '<span class="s3-actual-value">'
-                    + html.escape(item["display"])
-                    + '</span>'
-            )
-
-        table_rows += f""" 
-        <tr> 
-
-            <td>{index}</td> 
-
-            <td>{html.escape(item["name"])}</td> 
-
-            <td>{html.escape(item["target"])}</td> 
-
-            <td>{actual_html}</td> 
-
-            <td>{html.escape(item["frequency"])}</td> 
-
-        </tr> 
-        """
-
-        # TABLE
-
-    st.html(f""" 
-    <div class="s3-table-wrap"> 
-
-        <table class="s3-table"> 
-
-            <colgroup> 
-                <col class="col-sno"> 
-                <col class="col-indicator"> 
-                <col class="col-target"> 
-                <col class="col-actual"> 
-                <col class="col-frequency"> 
-            </colgroup> 
-
-            <thead> 
-                <tr> 
-                    <th>Sl. No.</th> 
-                    <th style="text-align:left;"> 
-                        PSM Indicator / KPI 
-                    </th> 
-                    <th>Target</th> 
-                    <th>Actual</th> 
-                    <th>Review Frequency</th> 
-                </tr> 
-            </thead> 
-
-            <tbody> 
-                {table_rows} 
-            </tbody> 
-
-        </table> 
-
-    </div> 
-    """)
-
-    st.html('<div style="height:10px;"></div>')
 
 # ============================================================
 # END OF SECTION 3
@@ -5727,6 +4692,7 @@ import html
 # ============================================================
 
 def s4_calculate_department_health():
+
     department_scores = []
     calculation_errors = []
 
@@ -5763,7 +4729,7 @@ def s4_calculate_department_health():
                 f"{department}: {str(error)}"
             )
 
-            # Highest score first
+    # Highest score first
     department_scores.sort(
         key=lambda x: x["health"],
         reverse=True
@@ -5777,13 +4743,20 @@ def s4_calculate_department_health():
 # ============================================================
 
 def s4_bar_color(score):
-    if score >= 75:
-        return "#35bd3f"
+    """
+    Department bar-graph colour bands:
+      >70%   = Green
+      50-70% = Yellow
+      <50%   = Red
+    """
 
-    elif score >= 70:
-        return "#f2c400"
+    if score > 70:
+        return "#35bd3f"   # Green
 
-    return "#f04444"
+    elif score >= 50:
+        return "#f2c400"   # Yellow
+
+    return "#f04444"       # Red
 
 
 # ============================================================
@@ -5809,7 +4782,7 @@ def s4_department_label(value):
     if normalized in abbreviation_labels:
         return abbreviation_labels[normalized]
 
-        # Preserve the established display names for other departments.
+    # Preserve the established display names for other departments.
     return str(value).strip()
 
 
@@ -5818,18 +4791,20 @@ def s4_department_label(value):
 # ============================================================
 
 def s4_build_bar_chart(department_scores):
-    if not department_scores:
-        return """ 
-        <div class="s4-no-data"> 
-            <div style="font-size:17px;font-weight:800;"> 
-                Department-wise performance data unavailable 
-            </div> 
 
-            <div style="font-size:12px;margin-top:8px;"> 
-                No department has sufficient KPI data to calculate 
-                its PSM health score. 
-            </div> 
-        </div> 
+    if not department_scores:
+
+        return """
+        <div class="s4-no-data">
+            <div style="font-size:17px;font-weight:800;">
+                Department-wise performance data unavailable
+            </div>
+
+            <div style="font-size:12px;margin-top:8px;">
+                No department has sufficient KPI data to calculate
+                its PSM health score.
+            </div>
+        </div>
         """
 
     number_of_departments = len(department_scores)
@@ -5844,6 +4819,7 @@ def s4_build_bar_chart(department_scores):
     bars_html = ""
 
     for item in department_scores:
+
         department = item["department"]
         score = item["health"]
 
@@ -5861,75 +4837,75 @@ def s4_build_bar_chart(department_scores):
             s4_department_label(department)
         )
 
-        bars_html += f""" 
-        <div class="s4-bar-item"> 
+        bars_html += f"""
+        <div class="s4-bar-item">
 
-            <div class="s4-bar-value"> 
-                {score:.1f}% 
-            </div> 
+            <div class="s4-bar-value">
+                {score:.1f}%
+            </div>
 
-            <div class="s4-bar-area"> 
+            <div class="s4-bar-area">
 
-                <div 
-                    class="s4-bar" 
-                    style=" 
-                        height:{bar_height:.2f}%; 
-                        background:{color}; 
-                    "> 
-                </div> 
+                <div
+                    class="s4-bar"
+                    style="
+                        height:{bar_height:.2f}%;
+                        background:{color};
+                    ">
+                </div>
 
-            </div> 
+            </div>
 
-            <div class="s4-bar-label"> 
-                {department_label} 
-            </div> 
+            <div class="s4-bar-label">
+                {department_label}
+            </div>
 
-        </div> 
+        </div>
         """
 
-    return f""" 
-    <div class="s4-chart-scroll"> 
+    return f"""
+    <div class="s4-chart-scroll">
 
-        <div 
-            class="s4-chart" 
-            style="min-width:{chart_min_width}px;" 
-        > 
+        <div
+            class="s4-chart"
+            style="min-width:{chart_min_width}px;"
+        >
 
-            <div class="s4-y-axis"> 
+            <div class="s4-y-axis">
 
-                <div class="s4-y-label">100</div> 
-                <div class="s4-y-label">80</div> 
-                <div class="s4-y-label">60</div> 
-                <div class="s4-y-label">40</div> 
-                <div class="s4-y-label">20</div> 
-                <div class="s4-y-label">0</div> 
+                <div class="s4-y-label">100</div>
+                <div class="s4-y-label">80</div>
+                <div class="s4-y-label">60</div>
+                <div class="s4-y-label">40</div>
+                <div class="s4-y-label">20</div>
+                <div class="s4-y-label">0</div>
 
-            </div> 
+            </div>
 
-            <div class="s4-plot-area"> 
+            <div class="s4-plot-area">
 
-                <div class="s4-grid-lines"> 
-                    <div></div> 
-                    <div></div> 
-                    <div></div> 
-                    <div></div> 
-                    <div></div> 
-                    <div></div> 
-                </div> 
+                <div class="s4-grid-lines">
+                    <div></div>
+                    <div></div>
+                    <div></div>
+                    <div></div>
+                    <div></div>
+                    <div></div>
+                </div>
 
-                <div class="s4-bars"> 
-                    {bars_html} 
-                </div> 
+                <div class="s4-bars">
+                    {bars_html}
+                </div>
 
-            </div> 
+            </div>
 
-        </div> 
+        </div>
 
-        <div class="s4-axis-title"> 
-            PSM Health Score (%) 
-        </div> 
+        <div class="s4-axis-title">
+            PSM Health Score (%)
+        </div>
 
-    </div> 
+    </div>
     """
 
 
@@ -5937,250 +4913,251 @@ def s4_build_bar_chart(department_scores):
 # 4. SECTION 4 CSS
 # ============================================================
 
-s4_html = """ 
-<style> 
+s4_html = """
+<style>
 
-/* OUTER SECTION */ 
+/* OUTER SECTION */
 
-.s4-section { 
-    width:100%; 
-    box-sizing:border-box; 
-    padding:14px; 
-    border:1px solid #d0dce9; 
-    border-radius:12px; 
-    background:#ffffff; 
-} 
-
-
-/* SECTION HEADING */ 
-
-.s4-title { 
-    width:100%; 
-    box-sizing:border-box; 
-    padding:9px 14px; 
-    margin-bottom:14px; 
-    border-radius:8px; 
-
-    background:linear-gradient( 
-        90deg, 
-        #b8def8, 
-        #a9d8f5 
-    ); 
-
-    color:#071b55; 
-    font-size:21px; 
-    font-weight:900; 
-    line-height:1.2; 
-} 
+.s4-section {
+    width:100%;
+    box-sizing:border-box;
+    padding:14px;
+    border:1px solid #d0dce9;
+    border-radius:12px;
+    background:#ffffff;
+}
 
 
-/* CHART SCROLL AREA */ 
+/* SECTION HEADING */
 
-.s4-chart-scroll { 
-    width:100%; 
-    overflow-x:auto; 
-    overflow-y:hidden; 
-    padding:5px 4px 0 4px; 
-    box-sizing:border-box; 
-} 
+.s4-title {
+    width:100%;
+    box-sizing:border-box;
+    padding:9px 14px;
+    margin-bottom:14px;
+    border-radius:8px;
 
+    background:linear-gradient(
+        90deg,
+        #b8def8,
+        #a9d8f5
+    );
 
-/* COMPLETE CHART */ 
-
-.s4-chart { 
-    width:100%; 
-    height:270px; 
-    display:flex; 
-    position:relative; 
-    box-sizing:border-box; 
-} 
-
-
-/* Y AXIS */ 
-
-.s4-y-axis { 
-    width:48px; 
-    min-width:48px; 
-    height:200px; 
-    display:flex; 
-    flex-direction:column; 
-    justify-content:space-between; 
-    align-items:flex-end; 
-    padding-right:9px; 
-    box-sizing:border-box; 
-} 
-
-.s4-y-label { 
-    font-size:12px; 
-    font-weight:650; 
-    color:#111827; 
-    line-height:1; 
-} 
+    color:#071b55;
+    font-size:21px;
+    font-weight:900;
+    line-height:1.2;
+}
 
 
-/* PLOT AREA */ 
+/* CHART SCROLL AREA */
 
-.s4-plot-area { 
-    flex:1; 
-    height:200px; 
-    position:relative; 
-    min-width:0; 
-    border-bottom:1.5px solid #687789; 
-    border-left:1.5px solid #687789; 
-} 
-
-
-/* GRID LINES */ 
-
-.s4-grid-lines { 
-    position:absolute; 
-    inset:0; 
-    display:flex; 
-    flex-direction:column; 
-    justify-content:space-between; 
-    pointer-events:none; 
-} 
-
-.s4-grid-lines div { 
-    width:100%; 
-    height:1px; 
-    background:#dce2e8; 
-} 
+.s4-chart-scroll {
+    width:100%;
+    overflow-x:auto;
+    overflow-y:hidden;
+    padding:5px 4px 0 4px;
+    box-sizing:border-box;
+}
 
 
-/* BARS CONTAINER */ 
+/* COMPLETE CHART */
 
-.s4-bars { 
-    position:absolute; 
-    inset:0; 
-    display:flex; 
-    align-items:stretch; 
-    justify-content:space-around; 
-
-    /* Reduced spacing */ 
-    gap:2px; 
-
-    padding:0 3px; 
-    box-sizing:border-box; 
-} 
+.s4-chart {
+    width:100%;
+    height:270px;
+    display:flex;
+    position:relative;
+    box-sizing:border-box;
+}
 
 
-/* EACH DEPARTMENT */ 
+/* Y AXIS */
 
-.s4-bar-item { 
-    flex:1; 
-    min-width:42px; 
-    height:100%; 
-    display:flex; 
-    flex-direction:column; 
-    align-items:center; 
-    position:relative; 
-} 
+.s4-y-axis {
+    width:48px;
+    min-width:48px;
+    height:200px;
+    display:flex;
+    flex-direction:column;
+    justify-content:space-between;
+    align-items:flex-end;
+    padding-right:9px;
+    box-sizing:border-box;
+}
 
-
-/* PERCENTAGE ABOVE BAR */ 
-
-.s4-bar-value { 
-    height:24px; 
-    min-height:24px; 
-    display:flex; 
-    align-items:flex-start; 
-    justify-content:center; 
-
-    color:#111827; 
-
-    font-size:12px; 
-    font-weight:900; 
-    white-space:nowrap; 
-} 
+.s4-y-label {
+    font-size:12px;
+    font-weight:650;
+    color:#111827;
+    line-height:1;
+}
 
 
-/* BAR AREA */ 
+/* PLOT AREA */
 
-.s4-bar-area { 
-    width:100%; 
-    height:176px; 
-    display:flex; 
-    align-items:flex-end; 
-    justify-content:center; 
-    box-sizing:border-box; 
-} 
-
-
-/* REDUCED BAR WIDTH */ 
-
-.s4-bar { 
-    width:48%; 
-    max-width:55px; 
-    min-width:12px; 
-    border-radius:2px 2px 0 0; 
-    transition:height .3s ease; 
-} 
+.s4-plot-area {
+    flex:1;
+    height:200px;
+    position:relative;
+    min-width:0;
+    border-bottom:1.5px solid #687789;
+    border-left:1.5px solid #687789;
+}
 
 
-/* DEPARTMENT LABEL */ 
+/* GRID LINES */
 
-.s4-bar-label { 
-    position:absolute; 
-    top:205px; 
-    left:0; 
-    width:100%; 
-    padding:0 2px; 
-    box-sizing:border-box; 
-    text-align:center; 
+.s4-grid-lines {
+    position:absolute;
+    inset:0;
+    display:flex;
+    flex-direction:column;
+    justify-content:space-between;
+    pointer-events:none;
+}
 
-    color:#071b55; 
-
-    font-size:11px; 
-    font-weight:850; 
-    line-height:1.2; 
-
-    overflow-wrap:anywhere; 
-} 
+.s4-grid-lines div {
+    width:100%;
+    height:1px;
+    background:#dce2e8;
+}
 
 
-/* Y AXIS TITLE */ 
+/* BARS CONTAINER */
 
-.s4-axis-title { 
-    text-align:center; 
-    color:#111827; 
-    font-size:12px; 
-    font-weight:700; 
-    padding-top:3px; 
-} 
+.s4-bars {
+    position:absolute;
+    inset:0;
+    display:flex;
+    align-items:stretch;
+    justify-content:space-around;
 
+    /* Reduced spacing */
+    gap:2px;
 
-/* NO DATA MESSAGE */ 
-
-.s4-no-data { 
-    width:100%; 
-    min-height:220px; 
-    display:flex; 
-    flex-direction:column; 
-    justify-content:center; 
-    align-items:center; 
-    text-align:center; 
-    color:#64748b; 
-    background:#fafdff; 
-    border:1px solid #dce8f5; 
-    border-radius:8px; 
-    padding:15px; 
-    box-sizing:border-box; 
-} 
+    padding:0 3px;
+    box-sizing:border-box;
+}
 
 
-/* RESPONSIVE */ 
+/* EACH DEPARTMENT */
 
-@media(max-width:1000px) { 
+.s4-bar-item {
+    flex:1;
+    min-width:42px;
+    height:100%;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    position:relative;
+}
 
-    .s4-title { 
-        font-size:18px; 
-    } 
 
-} 
+/* PERCENTAGE ABOVE BAR */
 
-</style> 
+.s4-bar-value {
+    height:24px;
+    min-height:24px;
+    display:flex;
+    align-items:flex-start;
+    justify-content:center;
+
+    color:#111827;
+
+    font-size:12px;
+    font-weight:900;
+    white-space:nowrap;
+}
+
+
+/* BAR AREA */
+
+.s4-bar-area {
+    width:100%;
+    height:176px;
+    display:flex;
+    align-items:flex-end;
+    justify-content:center;
+    box-sizing:border-box;
+}
+
+
+/* REDUCED BAR WIDTH */
+
+.s4-bar {
+    width:48%;
+    max-width:55px;
+    min-width:12px;
+    border-radius:2px 2px 0 0;
+    transition:height .3s ease;
+}
+
+
+/* DEPARTMENT LABEL */
+
+.s4-bar-label {
+    position:absolute;
+    top:205px;
+    left:0;
+    width:100%;
+    padding:0 2px;
+    box-sizing:border-box;
+    text-align:center;
+
+    color:#071b55;
+
+    font-size:11px;
+    font-weight:850;
+    line-height:1.2;
+
+    overflow-wrap:anywhere;
+}
+
+
+/* Y AXIS TITLE */
+
+.s4-axis-title {
+    text-align:center;
+    color:#111827;
+    font-size:12px;
+    font-weight:700;
+    padding-top:3px;
+}
+
+
+/* NO DATA MESSAGE */
+
+.s4-no-data {
+    width:100%;
+    min-height:220px;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    align-items:center;
+    text-align:center;
+    color:#64748b;
+    background:#fafdff;
+    border:1px solid #dce8f5;
+    border-radius:8px;
+    padding:15px;
+    box-sizing:border-box;
+}
+
+
+/* RESPONSIVE */
+
+@media(max-width:1000px) {
+
+    .s4-title {
+        font-size:18px;
+    }
+
+}
+
+</style>
 """
+
 
 # ============================================================
 # 5. CALCULATE DEPARTMENT SCORES
@@ -6190,6 +5167,7 @@ s4_department_scores, s4_calculation_errors = (
     s4_calculate_department_health()
 )
 
+
 # ============================================================
 # 6. BUILD GRAPH
 # ============================================================
@@ -6198,46 +5176,850 @@ s4_chart = s4_build_bar_chart(
     s4_department_scores
 )
 
+
 # ============================================================
 # 7. RENDER SECTION 4
 # ============================================================
 
-with st.container(border=True):
-    # CSS AND SECTION HEADING
 
-    st.html(
-        s4_html
-        + """ 
-        <div class="s4-title"> 
-            DEPARTMENT-WISE PERFORMANCE 
-        </div> 
-        """
-    )
-
-    # RENDER GRAPH
-
-    st.html(s4_chart)
-
-    # DIAGNOSTICS
-
-    if s4_calculation_errors:
-
-        with st.expander(
-                "Department calculation diagnostics"
-        ):
-
-            for error in s4_calculation_errors:
-                st.write(error)
-
-    if not s4_department_scores:
-        st.caption(
-            f"Departments detected in Section 3: "
-            f"{len(s3_departments)}"
-        )
-
-    # ============================================================
+# ============================================================
 # END OF SECTION 4
 # ============================================================
 
 
+# ============================================================
+# FINAL DASHBOARD RENDERING
+# All data preparation and calculations above finish before any
+# dashboard section is displayed.
+# ============================================================
+
+def render_section_1():
+    try:
+
+        kpi = calculate_kpis()
+
+        with st.container(border=True):
+
+            # ----------------------------------------------------
+            # SECTION HEADING
+            # ----------------------------------------------------
+
+            st.markdown(
+                '<div class="section-heading">'
+                'EXECUTIVE PROCESS SAFETY SCORECARD'
+                '</div>',
+                unsafe_allow_html=True
+            )
+
+            # ====================================================
+            # ROW 1: FIVE KPI CARDS
+            # ====================================================
+
+            row1 = st.columns(5, gap="small")
+
+            # CARD 1
+
+            with row1[0]:
+
+                kpi_card(
+                    "JSAP Overall Score",
+                    score_text(kpi["overall"]),
+                    "Unit Overall Score",
+                    "#0875e8"
+                )
+
+            # CARD 2
+
+            with row1[1]:
+
+                kpi_card(
+                    "Process Safety Score",
+                    score_text(kpi["process_safety"]),
+                    "Unit Process Safety Score",
+                    "#159b25"
+                )
+
+            # CARD 3
+
+            with row1[2]:
+
+                kpi_card(
+                    "MOC Score",
+                    score_text(kpi["moc_score"]),
+                    "Unit MOC Score",
+                    "#ed1717"
+                )
+
+            # CARD 4
+
+            with row1[3]:
+
+                result = kpi["jsap_audit"]
+
+                subtitle = (
+                    f"{result[1]} / {result[2]} Observations Compliant"
+                    if result[0] is not None
+                    else "Audit compliance data unavailable"
+                )
+
+                kpi_card(
+                    "JSAP Audit Compliance",
+                    percentage_text(result),
+                    subtitle,
+                    "#e7a600"
+                )
+
+            # CARD 5
+
+            with row1[4]:
+
+                result = kpi["pt"]
+
+                subtitle = (
+                    f"{result[1]} / {result[2]} PT Documents Completed"
+                    if result[0] is not None
+                    else "PT status unavailable"
+                )
+
+                kpi_card(
+                    "PT Completed",
+                    percentage_text(result),
+                    subtitle,
+                    "#0097a7"
+                )
+
+            # ====================================================
+            # 14 PX VERTICAL GAP BETWEEN ROWS
+            # ====================================================
+
+            st.markdown(
+                '<div class="kpi-row-gap">&nbsp;</div>',
+                unsafe_allow_html=True
+            )
+
+            # ====================================================
+            # ROW 2: FIVE KPI CARDS
+            # ====================================================
+
+            row2 = st.columns(5, gap="small")
+
+            # CARD 6
+
+            with row2[0]:
+
+                result = kpi["pha"]
+
+                subtitle = (
+                    f"{result[1]} / {result[2]} PHA Studies Completed"
+                    if result[0] is not None
+                    else "PHA status unavailable"
+                )
+
+                kpi_card(
+                    "PHA Completed",
+                    percentage_text(result),
+                    subtitle,
+                    "#f08c00"
+                )
+
+            # CARD 7
+
+            with row2[1]:
+
+                result = kpi["moc"]
+
+                subtitle = (
+                    f"{result[1]} / {result[2]} MOCs Closed"
+                    if result[0] is not None
+                    else "MOC status unavailable"
+                )
+
+                kpi_card(
+                    "MOC Closure",
+                    percentage_text(result),
+                    subtitle,
+                    "#00897b"
+                )
+
+            # CARD 8
+
+            with row2[2]:
+
+                result = kpi["pssr"]
+
+                subtitle = (
+                    f"{result[1]} / {result[2]} PSSR Completed"
+                    if result[0] is not None
+                    else "PSSR status unavailable"
+                )
+
+                kpi_card(
+                    "PSSR Completed",
+                    percentage_text(result),
+                    subtitle,
+                    "#6f42c1"
+                )
+
+            # CARD 9
+
+            with row2[3]:
+
+                kpi_card(
+                    "Process Safety Incidents",
+                    count_text(kpi["psi"]),
+                    "Total incident records",
+                    "#d63384"
+                )
+
+            # CARD 10
+
+            with row2[4]:
+
+                result = kpi["internal_audit"]
+
+                subtitle = (
+                    f"{result[1]} / {result[2]} Departments Submitted"
+                    if result[0] is not None
+                    else "Audit submission data unavailable"
+                )
+
+                kpi_card(
+                    "Internal Audit Compliance",
+                    percentage_text(result),
+                    subtitle,
+                    "#a000a8"
+                )
+
+            # ====================================================
+            # 14 PX BOTTOM GAP INSIDE OUTER BORDER
+            # ====================================================
+
+            st.markdown(
+                '<div class="kpi-bottom-gap">&nbsp;</div>',
+                unsafe_allow_html=True
+            )
+
+
+    except Exception as error:
+
+        st.error(
+            "Dashboard error: " + str(error)
+        )
+
+def render_section_3():
+    with st.container(border=True):
+
+        # SECTION TITLE
+
+        st.html("""
+            <div class="s3-title">
+                PSM LEADING VS LAGGING INDICATORS MATRIX
+            </div>
+        """)
+
+        # Reuse the standardized department list built above for the plant donut.
+
+        # DEPARTMENT FILTER - NO REFRESH BUTTON
+
+        filter_space, filter_widget = st.columns(
+            [7, 3],
+            vertical_alignment="center"
+        )
+
+        with filter_widget:
+
+            selected_department = st.selectbox(
+                "Department",
+                options=[
+                    "All Departments"
+                ] + s3_departments,
+                index=0,
+                key="s3_department_filter",
+                label_visibility="collapsed"
+            )
+
+        # CALCULATE KPIs
+
+        s3_results = s3_calculate_all(
+            selected_department,
+            s3_departments
+        )
+
+        # OVERALL HEALTH SCORE
+
+        health, available_count = s3_health_score(
+            s3_results
+        )
+
+        health_colour = s3_health_color(
+            health
+        )
+
+        if health is None:
+            health_display = "No records available"
+        else:
+            health_display = f"{health:.1f}%"
+
+        st.html(f"""
+            <div class="s3-health-row">
+
+                <span class="s3-health-label">
+                    Overall PSM Implementation Health:
+                </span>
+
+                <span class="s3-health-value"
+                      style="color:{health_colour};">
+                    {html.escape(health_display)}
+                </span>
+
+            </div>
+        """)
+
+        # BUILD TABLE ROWS
+
+        table_rows = ""
+
+        for index, item in enumerate(
+            s3_results,
+            start=1
+        ):
+
+            if item["value"] is None:
+
+                actual_html = (
+                    '<span class="s3-no-records">'
+                    'No records available'
+                    '</span>'
+                )
+
+            else:
+
+                actual_html = (
+                    '<span class="s3-actual-value">'
+                    + html.escape(item["display"])
+                    + '</span>'
+                )
+
+            table_rows += f"""
+            <tr>
+
+                <td>{index}</td>
+
+                <td>{html.escape(item["name"])}</td>
+
+                <td>{html.escape(item["target"])}</td>
+
+                <td>{actual_html}</td>
+
+                <td>{html.escape(item["frequency"])}</td>
+
+            </tr>
+            """
+
+        # TABLE
+
+        st.html(f"""
+        <div class="s3-table-wrap">
+
+            <table class="s3-table">
+
+                <colgroup>
+                    <col class="col-sno">
+                    <col class="col-indicator">
+                    <col class="col-target">
+                    <col class="col-actual">
+                    <col class="col-frequency">
+                </colgroup>
+
+                <thead>
+                    <tr>
+                        <th>Sl. No.</th>
+                        <th style="text-align:left;">
+                            PSM Indicator / KPI
+                        </th>
+                        <th>Target</th>
+                        <th>Actual</th>
+                        <th>Review Frequency</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {table_rows}
+                </tbody>
+
+            </table>
+
+        </div>
+        """)
+
+        st.html('<div style="height:10px;"></div>')
+
+def render_section_4():
+    with st.container(border=True):
+
+        # CSS AND SECTION HEADING
+
+        st.html(
+            s4_html
+            + """
+            <div class="s4-title">
+                DEPARTMENT-WISE PERFORMANCE
+            </div>
+            """
+        )
+
+        # RENDER GRAPH
+
+        st.html(s4_chart)
+
+        # DIAGNOSTICS
+
+        if s4_calculation_errors:
+
+            with st.expander(
+                "Department calculation diagnostics"
+            ):
+
+                for error in s4_calculation_errors:
+                    st.write(error)
+
+        if not s4_department_scores:
+
+            st.caption(
+                f"Departments detected in Section 3: "
+                f"{len(s3_departments)}"
+            )
+
+# Render all four sections after data preparation is complete.
+render_section_1()
+st.html(ma_section_html)
+st.html(s3_css)
+render_section_3()
+render_section_4()
+
+
+
+# ============================================================
+# SECTION 5 - MONTHLY STATUS: INTERLOCK BYPASS & LOGIC FORCING
+# Google Sheet: Monthly Bypass Audit
+# ============================================================
+
+import html as s5_html_lib
+from urllib.parse import urlparse
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def s5_load_monthly_bypass_audit():
+    """Load the Monthly Bypass Audit sheet."""
+    return load_sheet("Monthly Bypass Audit", header=0)
+
+
+def s5_find_exact_column(df, wanted_name):
+    """Find a column by exact normalized header only."""
+    wanted = normalize(wanted_name)
+    for column in df.columns:
+        if normalize(column) == wanted:
+            return column
+    return None
+
+
+def s5_clean_text(value):
+    if pd.isna(value):
+        return ""
+    value = str(value).strip()
+    if value.lower() in {"nan", "none", "nat", "n/a"}:
+        return ""
+    return value
+
+
+def s5_month_value(value):
+    """
+    Return a YYYY-MM key and MMM-YY display label.
+    Explicitly handle month-year strings before pandas' generic parser,
+    which can interpret a month-only value as year 0001.
+    """
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return None, None
+
+    # Native date/datetime values from the sheet.
+    if isinstance(value, (pd.Timestamp,)):
+        parsed = value
+        if parsed.year <= 1900:
+            parsed = parsed.replace(year=pd.Timestamp.now().year)
+        return parsed.strftime("%Y-%m"), parsed.strftime("%b-%y")
+
+    raw = str(value).strip()
+    if not raw or raw.lower() in {"nan", "none", "nat", "n/a"}:
+        return None, None
+
+    # Month + year, e.g. Dec-26, December 2026, 12/2026.
+    for fmt in (
+        "%b-%y", "%B-%y", "%b %y", "%B %y",
+        "%b-%Y", "%B-%Y", "%b %Y", "%B %Y",
+        "%Y-%m", "%m-%Y", "%m/%Y", "%m-%y", "%m/%y",
+        "%d-%b-%Y", "%d-%B-%Y", "%d/%m/%Y",
+        "%Y-%m-%d", "%d-%m-%Y"
+    ):
+        parsed = pd.to_datetime(raw, format=fmt, errors="coerce")
+        if pd.notna(parsed):
+            return parsed.strftime("%Y-%m"), parsed.strftime("%b-%y")
+
+    # Month-only values do not contain a year. Use the current year
+    # rather than allowing pandas to manufacture year 0001.
+    month_only = pd.to_datetime(raw, format="%B", errors="coerce")
+    if pd.isna(month_only):
+        month_only = pd.to_datetime(raw, format="%b", errors="coerce")
+    if pd.notna(month_only):
+        parsed = month_only.replace(year=pd.Timestamp.now().year)
+        return parsed.strftime("%Y-%m"), parsed.strftime("%b-%y")
+
+    # Generic parse only when the source explicitly contains a year.
+    if re.search(r"\b(?:19|20)\d{2}\b|\b\d{2}\b", raw):
+        parsed = pd.to_datetime(raw, errors="coerce", dayfirst=True)
+        if pd.notna(parsed) and parsed.year > 1900:
+            return parsed.strftime("%Y-%m"), parsed.strftime("%b-%y")
+
+    return None, None
+
+
+def s5_format_whole_number(value):
+    """Display numeric counts as integers (4.0 -> 4); keep non-numeric text."""
+    raw = s5_clean_text(value)
+    if not raw:
+        return ""
+
+    numeric = pd.to_numeric(raw.replace(",", ""), errors="coerce")
+    if pd.notna(numeric):
+        if float(numeric).is_integer():
+            return str(int(numeric))
+        return f"{numeric:g}"
+
+    return raw
+
+
+def s5_safe_report_link(value):
+    """Return a clickable URL only for valid HTTP(S) links."""
+    raw = s5_clean_text(value)
+    if not raw:
+        return ""
+
+    # Handle a URL stored as a HYPERLINK formula string.
+    formula_match = re.search(r'https?://[^"\s,)]+', raw, flags=re.I)
+    if formula_match:
+        raw = formula_match.group(0)
+
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ""
+
+    return raw
+
+
+def s5_build_table_rows(df, columns):
+    """Build escaped HTML rows; keep source department spelling/case."""
+    rows_html = []
+
+    for index, (_, record) in enumerate(df.iterrows(), start=1):
+        department = s5_clean_text(record[columns["department"]])
+        bypassed = s5_format_whole_number(record[columns["bypassed"]])
+        restored = s5_format_whole_number(record[columns["restored"]])
+        active = s5_format_whole_number(record[columns["active"]])
+        remarks = s5_clean_text(record[columns["remarks"]])
+
+        report_url = s5_safe_report_link(record[columns["report"]])
+        if report_url:
+            report_html = (
+                '<a class="s5-report-link" href="'
+                + s5_html_lib.escape(report_url, quote=True)
+                + '" target="_blank" rel="noopener noreferrer">'
+                'Open Audit Report ↗</a>'
+            )
+        else:
+            report_text = s5_clean_text(record[columns["report"]])
+            report_html = (
+                s5_html_lib.escape(report_text)
+                if report_text else '<span class="s5-muted">—</span>'
+            )
+
+        cells = [
+            str(index),
+            department,
+            bypassed,
+            restored,
+            active,
+            report_html,
+            remarks
+        ]
+
+        rows_html.append(
+            "<tr>"
+            + f'<td class="s5-center">{cells[0]}</td>'
+            + f'<td class="s5-department">{s5_html_lib.escape(cells[1])}</td>'
+            + f'<td class="s5-center s5-bypassed">{s5_html_lib.escape(cells[2]) or "—"}</td>'
+            + f'<td class="s5-center s5-restored">{s5_html_lib.escape(cells[3]) or "—"}</td>'
+            + f'<td class="s5-center s5-active">{s5_html_lib.escape(cells[4]) or "—"}</td>'
+            + f'<td class="s5-center">{report_html}</td>'
+            + f'<td>{s5_html_lib.escape(cells[6]) or "—"}</td>'
+            + "</tr>"
+        )
+
+    return "".join(rows_html)
+
+
+def render_section_5():
+    # Load the monthly audit data before rendering the section.
+    try:
+        s5_df = s5_load_monthly_bypass_audit()
+    except Exception as error:
+        s5_df = pd.DataFrame()
+        s5_load_error = str(error)
+    else:
+        s5_load_error = ""
+
+    s5_css = """
+    <style>
+    .s5-title {
+        width:100%;
+        box-sizing:border-box;
+        padding:10px 16px;
+        margin-bottom:12px;
+        border-radius:7px;
+        background:linear-gradient(90deg,#b9ddf7,#a6d5f2);
+        color:#071b55;
+        font-size:22px;
+        font-weight:900;
+        line-height:1.25;
+    }
+    .s5-table-wrap {
+        width:100%;
+        overflow-x:auto;
+        border:1px solid #8fb4d5;
+        border-radius:6px;
+    }
+    .s5-table {
+        width:100%;
+        min-width:980px;
+        border-collapse:collapse;
+        table-layout:auto;
+        color:#10234c;
+        font-size:13px;
+    }
+    .s5-table thead th {
+        background:#c8e2f8;
+        color:#102b60;
+        border:1px solid #9abbd8;
+        padding:11px 9px;
+        font-size:13px;
+        font-weight:900;
+        text-align:center;
+        vertical-align:middle;
+        white-space:nowrap;
+    }
+    .s5-table tbody td {
+        border:1px solid #a9c4dc;
+        padding:9px 10px;
+        line-height:1.35;
+        vertical-align:middle;
+        background:#ffffff;
+    }
+    .s5-table tbody tr:nth-child(even) td {
+        background:#f1f8fd;
+    }
+    .s5-table .s5-center {
+        text-align:center;
+    }
+    .s5-table .s5-department {
+        font-weight:800;
+        white-space:nowrap;
+        text-align:center;
+    }
+    .s5-table .s5-bypassed {
+        color:#dc2626;
+        font-weight:900;
+    }
+    .s5-table .s5-restored {
+        color:#16a34a;
+        font-weight:900;
+    }
+    .s5-table .s5-active {
+        color:#d69e00;
+        font-weight:900;
+    }
+    .s5-report-link {
+        color:#1769aa;
+        font-weight:800;
+        text-decoration:underline;
+        white-space:nowrap;
+    }
+    .s5-muted {
+        color:#94a3b8;
+    }
+    .s5-empty {
+        padding:24px;
+        text-align:center;
+        color:#64748b;
+        font-size:13px;
+        font-weight:700;
+        background:#fafdff;
+        border:1px solid #dce8f5;
+        border-radius:7px;
+    }
+    @media(max-width:1000px) {
+        .s5-title { font-size:18px; }
+    }
+    </style>
+    """
+
+    with st.container(border=True):
+        st.html(
+            s5_css
+            + """
+            <div class="s5-title">
+                MONTHLY STATUS : INTERLOCK BYPASS &amp; LOGIC FORCING
+            </div>
+            """
+        )
+
+        if s5_load_error:
+            st.error(f"Unable to load 'Monthly Bypass Audit': {s5_load_error}")
+            return
+
+        if s5_df is None or s5_df.empty:
+            st.info("No records found in the 'Monthly Bypass Audit' sheet.")
+            return
+
+        # Exact source headers expected from the Google Sheet.
+        s5_columns = {
+            "department": s5_find_exact_column(s5_df, "Department"),
+            "bypassed": s5_find_exact_column(s5_df, "Bypassed"),
+            "restored": s5_find_exact_column(s5_df, "Restored"),
+            "active": s5_find_exact_column(s5_df, "Active"),
+            "report": s5_find_exact_column(s5_df, "Audit Report"),
+            "remarks": s5_find_exact_column(s5_df, "Dept Remarks"),
+        }
+
+        # Find the month field. A date field is also accepted as a month source.
+        s5_month_col = None
+        for candidate in ("Month", "Audit Month", "Month of Audit", "Date", "Audit Date"):
+            s5_month_col = s5_find_exact_column(s5_df, candidate)
+            if s5_month_col is not None:
+                break
+
+        missing_columns = [
+            label for label, column in s5_columns.items()
+            if column is None
+        ]
+
+        if missing_columns:
+            st.error(
+                "Required column(s) missing in 'Monthly Bypass Audit': "
+                + ", ".join(missing_columns)
+            )
+            st.caption(
+                "Expected headers: Department, Bypassed, Restored, "
+                "Active, Audit Report, Dept Remarks."
+            )
+            return
+
+        if s5_month_col is None:
+            st.error(
+                "Could not find a Month column in 'Monthly Bypass Audit'. "
+                "Please add a column named 'Month' (or 'Audit Month') "
+                "to the sheet so the month filter can work."
+            )
+            return
+
+        # Build month keys while retaining original row data.
+        s5_work = s5_df.copy()
+        s5_month_results = s5_work[s5_month_col].apply(s5_month_value)
+        s5_work["_s5_month_key"] = s5_month_results.apply(
+            lambda result: result[0]
+        )
+        s5_work["_s5_month_label"] = s5_month_results.apply(
+            lambda result: result[1]
+        )
+        s5_work = s5_work[
+            s5_work["_s5_month_key"].notna()
+        ].copy()
+
+        if s5_work.empty:
+            st.warning(
+                "The Month column exists, but no usable month values were found."
+            )
+            return
+
+        s5_month_options = (
+            s5_work[["_s5_month_key", "_s5_month_label"]]
+            .drop_duplicates()
+            .sort_values("_s5_month_key", ascending=False)
+        )
+
+        s5_option_labels = {
+            row["_s5_month_key"]: row["_s5_month_label"]
+            for _, row in s5_month_options.iterrows()
+        }
+        s5_keys = list(s5_option_labels.keys())
+
+        s5_filter_col, s5_spacer = st.columns([3, 7])
+        with s5_filter_col:
+            s5_selected_month = st.selectbox(
+                "Select Month",
+                options=s5_keys,
+                format_func=lambda key: s5_option_labels.get(key, key),
+                index=0,
+                key="s5_monthly_bypass_month_filter"
+            )
+
+        s5_filtered = s5_work[
+            s5_work["_s5_month_key"] == s5_selected_month
+        ].copy()
+
+        # Remove entirely blank rows but retain legitimate zero values.
+        s5_display_columns = list(s5_columns.values())
+        s5_filtered = s5_filtered[
+            s5_filtered[s5_display_columns].apply(
+                lambda row: any(s5_clean_text(value) for value in row),
+                axis=1
+            )
+        ]
+
+        if s5_filtered.empty:
+            st.html(
+                '<div class="s5-empty">'
+                'No monthly bypass audit records found for this month.'
+                '</div>'
+            )
+        else:
+            s5_rows_html = s5_build_table_rows(
+                s5_filtered,
+                s5_columns
+            )
+
+            st.html(f"""
+            <div class="s5-table-wrap">
+                <table class="s5-table">
+                    <thead>
+                        <tr>
+                            <th style="width:55px;">Sl. No.</th>
+                            <th>Department</th>
+                            <th>Bypassed</th>
+                            <th>Restored</th>
+                            <th>Active</th>
+                            <th>Audit Report</th>
+                            <th>Remarks</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {s5_rows_html}
+                    </tbody>
+                </table>
+            </div>
+            """)
+
+
+# ============================================================
+# RENDER SECTION 5 - LAST DASHBOARD SECTION
+# ============================================================
+
+render_section_5()
 
