@@ -1392,6 +1392,422 @@ st.markdown(
 )
 
 
+import io
+from datetime import date
+from html import escape
+from urllib.parse import quote
+
+import pandas as pd
+import plotly.graph_objects as go
+import requests
+import streamlit as st
+from streamlit_autorefresh import st_autorefresh
+
+
+# ============================================================
+# PAGE CONFIGURATION
+# ============================================================
+
+st.set_page_config(
+    page_title="Alarm & Interlock management",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+
+# ============================================================
+# GOOGLE SHEET CONFIGURATION
+# ============================================================
+
+GOOGLE_SHEET_ID = "1--X0TT5Ts92EKAxrhV-fQgqeTHBX3rDVc1Egg74MewM"
+
+SOC_SHEET = "SOC-SOL Deviation"
+INTERLOCK_SHEET = "Interlock"
+ALARM_SHEET = "Alarm"
+
+REFRESH_SECONDS = 30
+
+
+# ============================================================
+# FINANCIAL YEAR
+# APRIL -> MARCH
+# ============================================================
+
+FY_MONTHS = [
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+    "January",
+    "February",
+    "March",
+]
+
+
+
+
+# ============================================================
+# STYLE
+# ============================================================
+
+st.markdown(
+    """
+    <style>
+
+    /* --------------------------------------------------------
+       PAGE
+       -------------------------------------------------------- */
+
+    .stApp,
+    .main {
+        background-color: #f4f8fc;
+    }
+
+    .block-container {
+        max-width: 100%;
+        padding-top: 0.85rem;
+        padding-bottom: 0.8rem;
+        padding-left: 0.8rem;
+        padding-right: 0.8rem;
+    }
+
+
+    /* --------------------------------------------------------
+       COLUMNS
+       -------------------------------------------------------- */
+
+    div[data-testid="stHorizontalBlock"] {
+        gap: 0.35rem !important;
+        align-items: stretch !important;
+    }
+
+    div[data-testid="column"] {
+        padding-left: 0.04rem;
+        padding-right: 0.04rem;
+        align-self: stretch;
+    }
+
+
+    /* --------------------------------------------------------
+       SECTION PANELS
+       -------------------------------------------------------- */
+
+    .st-key-soc-panel,
+    .st-key-interlock-panel,
+    .st-key-alarm-panel {
+        height: 900px !important;
+        min-height: 900px !important;
+        max-height: 900px !important;
+        box-sizing: border-box;
+        border-radius: 10px;
+        padding: 7px 7px 2px 7px;
+        margin-top: 2px;
+        margin-bottom: 0;
+        overflow: hidden !important;
+        align-self: stretch !important;
+        flex: 0 0 900px !important;
+    }
+
+    .st-key-soc-panel {
+        background-color: #f2f8ff;
+        border: 1px solid #d5e7f7;
+    }
+
+    .st-key-interlock-panel {
+        background-color: #f5f9ff;
+        border: 1px solid #d7e7f4;
+    }
+
+    .st-key-alarm-panel {
+        background-color: #f7f8ff;
+        border: 1px solid #d9e0f3;
+    }
+
+    .st-key-soc-panel .dashboard-section,
+    .st-key-interlock-panel .dashboard-section,
+    .st-key-alarm-panel .dashboard-section {
+        margin-top: 0;
+    }
+
+
+    /* --------------------------------------------------------
+       FILTERS
+       -------------------------------------------------------- */
+
+    div[data-testid="stSelectbox"] {
+        margin-bottom: 0.25rem;
+    }
+
+    div[data-testid="stSelectbox"] label {
+        color: #0645a5 !important;
+        font-size: 13px !important;
+        font-weight: 700 !important;
+        margin-bottom: 4px !important;
+    }
+
+    div[data-baseweb="select"] > div {
+        background-color: #ffffff !important;
+        border: 1px solid #c8d8e8 !important;
+        border-radius: 6px !important;
+        min-height: 39px !important;
+    }
+
+
+    /* --------------------------------------------------------
+       MAIN SECTION HEADER
+       -------------------------------------------------------- */
+
+    .section-header {
+        background:
+            linear-gradient(
+                96deg,
+                #0848a5 0%,
+                #0848a5 90%,
+                #f51d3b 90%,
+                #f51d3b 100%
+            );
+
+        color: #ffffff;
+
+        border-radius: 6px;
+
+        padding: 7px 12px;
+
+        margin-top: 2px;
+        margin-bottom: 15px;
+
+        min-height: 42px;
+
+        display: flex;
+        align-items: center;
+
+        font-size: 17px;
+        font-weight: 750;
+        line-height: 1.2;
+    }
+
+
+    /* --------------------------------------------------------
+       SUB TITLE
+       -------------------------------------------------------- */
+
+    .sub-title {
+        color: #0645a5;
+
+        font-size: 14px;
+        font-weight: 750;
+
+        line-height: 1.2;
+
+        margin-top: 12px;
+        margin-bottom: 10px;
+
+        padding: 0;
+    }
+
+
+    /* --------------------------------------------------------
+       METRIC BOX
+       -------------------------------------------------------- */
+
+    [data-testid="stMetric"] {
+        background-color: #eaf5ff;
+
+        border: 1px solid #d2e5f6;
+
+        border-radius: 8px;
+
+        padding: 7px 10px;
+
+        min-height: 75px;
+
+        margin-bottom: 6px;
+    }
+
+    [data-testid="stMetricLabel"] {
+        color: #0645a5 !important;
+
+        font-size: 11px !important;
+
+        font-weight: 700 !important;
+    }
+
+    [data-testid="stMetricValue"] {
+        color: #0645a5 !important;
+
+        font-size: 24px !important;
+
+        font-weight: 750 !important;
+    }
+
+
+    /* --------------------------------------------------------
+       PLOTLY
+       -------------------------------------------------------- */
+
+    div[data-testid="stPlotlyChart"] {
+        background-color: #ffffff;
+
+        border: 1px solid #d6e5f3;
+
+        border-radius: 7px;
+
+        margin-top: 5px !important;
+        margin-bottom: 8px !important;
+
+        padding: 0 !important;
+
+        max-width: 100% !important;
+    }
+
+    /* --------------------------------------------------------
+       LINE CHARTS ONLY - NO INTERNAL SCROLLBARS
+       Pie/donut charts are intentionally NOT affected.
+       -------------------------------------------------------- */
+
+    .st-key-soc-line-chart div[data-testid="stPlotlyChart"],
+    .st-key-soc-line-chart div[data-testid="stPlotlyChart"] > div,
+    .st-key-soc-line-chart div[data-testid="stPlotlyChart"] iframe,
+    .st-key-soc-line-chart div[data-testid="stPlotlyChart"] .js-plotly-plot,
+    .st-key-soc-line-chart div[data-testid="stPlotlyChart"] .plot-container,
+    .st-key-soc-line-chart div[data-testid="stPlotlyChart"] .svg-container,
+
+    .st-key-alarm-line-chart div[data-testid="stPlotlyChart"],
+    .st-key-alarm-line-chart div[data-testid="stPlotlyChart"] > div,
+    .st-key-alarm-line-chart div[data-testid="stPlotlyChart"] iframe,
+    .st-key-alarm-line-chart div[data-testid="stPlotlyChart"] .js-plotly-plot,
+    .st-key-alarm-line-chart div[data-testid="stPlotlyChart"] .plot-container,
+    .st-key-alarm-line-chart div[data-testid="stPlotlyChart"] .svg-container {
+        overflow: hidden !important;
+        overflow-x: hidden !important;
+        overflow-y: hidden !important;
+        max-width: 100% !important;
+    }
+
+
+    /* --------------------------------------------------------
+       CUSTOM TABLE
+       -------------------------------------------------------- */
+
+    .table-scroll {
+        width: 100%;
+
+        overflow-x: auto;
+        overflow-y: auto;
+
+        background: #ffffff;
+
+        border: 1px solid #d2e3f2;
+
+        border-radius: 8px;
+
+        margin-top: 2px;
+        margin-bottom: 5px;
+    }
+
+    .dashboard-table {
+        width: 100%;
+
+        border-collapse: collapse;
+
+        table-layout: auto;
+
+        font-family: Arial, sans-serif;
+
+        font-size: 11.5px;
+
+        color: #17324d;
+    }
+
+    .dashboard-table th {
+        background: #dceefb;
+
+        color: #0645a5;
+
+        font-weight: 700;
+
+        text-align: left !important;
+
+        padding: 5px 8px;
+
+        border-right: 1px solid #c9dbe9;
+        border-bottom: 1px solid #c9dbe9;
+
+        white-space: nowrap;
+
+        position: sticky;
+        top: 0;
+
+        z-index: 2;
+    }
+
+    .dashboard-table td {
+        text-align: left !important;
+
+        padding: 4px 8px;
+
+        border-right: 1px solid #e0e7ee;
+        border-bottom: 1px solid #e0e7ee;
+
+        white-space: nowrap;
+    }
+
+    .dashboard-table th:last-child,
+    .dashboard-table td:last-child {
+        border-right: none;
+    }
+
+    .dashboard-table tbody tr:hover td {
+        background-color: #f7fbff;
+    }
+
+
+    /* --------------------------------------------------------
+       INFO
+       -------------------------------------------------------- */
+
+    div[data-testid="stAlert"] {
+        margin-top: 3px;
+        margin-bottom: 5px;
+        border-radius: 7px;
+    }
+
+
+    /* --------------------------------------------------------
+       FOOTER
+       -------------------------------------------------------- */
+
+    .footer-text {
+        text-align: center;
+
+        color: #8190a0;
+
+        font-size: 10px;
+
+        margin-top: 2px;
+    }
+
+
+    /* --------------------------------------------------------
+       GENERAL SPACING
+       -------------------------------------------------------- */
+
+    div[data-testid="stVerticalBlock"] {
+        gap: 0.60rem;
+    }
+
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
 # ============================================================
 # HELPER FUNCTIONS
 # ============================================================
@@ -1795,6 +2211,56 @@ soc_df["Remarks"] = (
 )
 
 
+
+
+def identify_pending_interlocks(dataframe):
+    """Classify bypass records from Present Status / Action Required.
+
+    Restored/normalized/completed entries are treated as restored. All other
+    values, including blank or action-required entries, are treated as active
+    so that an unresolved bypass is not silently excluded from the KPIs.
+    """
+    result = dataframe.copy()
+    status_column = "Present Status / Action Required"
+
+    if status_column not in result.columns:
+        result["Present Status / Action Required"] = ""
+        result["Bypass Status"] = "Active"
+        result["Normalization Pending"] = True
+        return result, False
+
+    status = (
+        result[status_column]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .str.lower()
+        .str.replace(r"\s+", " ", regex=True)
+    )
+
+    # Avoid treating phrases such as "not restored" as restored.
+    not_restored = status.str.contains(
+        r"\b(not|yet|pending)\s+(restored|normalized|normalised|closed|completed)\b",
+        regex=True,
+        na=False,
+    )
+    restored_pattern = (
+        r"\b(restored|normalized|normalised|normalization done|"
+        r"normalisation done|normalization completed|normalisation completed|"
+        r"completed|complete|closed)\b"
+    )
+    restored_mask = status.str.contains(
+        restored_pattern,
+        regex=True,
+        na=False,
+    ) & ~not_restored
+
+    result["Bypass Status"] = "Active"
+    result.loc[restored_mask, "Bypass Status"] = "Restored"
+    result["Normalization Pending"] = ~restored_mask
+    return result, True
+
+
 # ============================================================
 # INTERLOCK PREPARATION
 # ============================================================
@@ -1843,6 +2309,10 @@ interlock_df["Days Open"] = (
     .clip(lower=0)
     .astype(int)
 )
+
+# Classify every bypass using the Present Status / Action Required column.
+interlock_df, status_column_found = identify_pending_interlocks(interlock_df)
+
 
 
 # ============================================================
@@ -2058,12 +2528,25 @@ soc = apply_filters(
     selected_department,
 )
 
-interlock = apply_filters(
+interlock_all = apply_filters(
     interlock_df,
     selected_year,
     selected_month,
     selected_department,
 )
+
+# Active bypasses are those not yet restored/normalized.
+interlock = interlock_all[
+    interlock_all["Bypass Status"] == "Active"
+].copy()
+
+if not status_column_found:
+    st.warning(
+        "The Interlock sheet does not contain the required "
+        "'Present Status / Action Required' column. All filtered bypasses "
+        "are being treated as Active. Please verify the sheet header."
+    )
+
 
 alarm = apply_filters(
     alarm_df,
@@ -2486,26 +2969,32 @@ with middle:
 
         st.markdown(
             '<div class="section-header">'
-            'Interlock Bypass'
+            'Interlock Bypass and Logic Forcing'
             '</div>',
             unsafe_allow_html=True,
         )
 
 
-        pending_count = len(
-            interlock
-        )
+        total_bypasses = len(interlock_all)
+        restored_count = int((interlock_all["Bypass Status"] == "Restored").sum())
+        active_count = int((interlock_all["Bypass Status"] == "Active").sum())
+        restored_pct = (restored_count / total_bypasses * 100) if total_bypasses else 0.0
+        active_pct = (active_count / total_bypasses * 100) if total_bypasses else 0.0
 
+        # Keep all four KPI cards visually uniform: show only the primary
+        # value and remove Streamlit's delta percentage/arrow indicators.
+        kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+        kpi1.metric("Total Bypasses", f"{total_bypasses:,}")
+        kpi2.metric("Restored", f"{restored_count:,}")
+        kpi3.metric("Active", f"{active_count:,}")
+        kpi4.metric("Restoration Rate", f"{restored_pct:.1f}%")
 
-        st.metric(
-            "Normalization Pending",
-            f"{pending_count:,}",
-        )
+        pending_count = active_count
 
 
         st.markdown(
             '<div class="sub-title">'
-            'Pending for Normalization by Department'
+            'Active Bypasses by Department'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -2514,7 +3003,7 @@ with middle:
         if interlock.empty:
 
             st.info(
-                "No interlock is pending for normalization."
+                "No active interlock bypass or logic forcing is pending."
             )
 
         else:
@@ -2529,7 +3018,7 @@ with middle:
                 .rename(
                     columns={
                         "size":
-                        "Pending"
+                        "Active"
                     }
                 )
             )
@@ -2542,7 +3031,7 @@ with middle:
                             "Department"
                         ],
                         values=department_counts[
-                            "Pending"
+                            "Active"
                         ],
                         hole=0.56,
 
@@ -2553,12 +3042,12 @@ with middle:
 
                         domain=dict(
                             x=[
-                                0.00,
-                                0.58
+                                0.06,
+                                0.48
                             ],
                             y=[
-                                0.00,
-                                1.00
+                                0.14,
+                                0.86
                             ]
                         ),
 
@@ -2569,7 +3058,7 @@ with middle:
 
 
             fig_interlock.update_layout(
-                height=270,
+                height=230,
 
                 margin=dict(
                     l=0,
@@ -2583,7 +3072,7 @@ with middle:
                 legend=dict(
                     orientation="v",
 
-                    x=0.62,
+                    x=0.53,
                     y=0.5,
 
                     xanchor="left",
@@ -2598,9 +3087,9 @@ with middle:
                     dict(
                         text=(
                             f"<b>{pending_count}</b>"
-                            "<br>Pending"
+                            "<br>Active"
                         ),
-                        x=0.29,
+                        x=0.27,
                         y=0.50,
                         xref="paper",
                         yref="paper",
@@ -2626,7 +3115,7 @@ with middle:
 
         st.markdown(
             '<div class="sub-title">'
-            'List of Interlock Bypass - Normalization Pending'
+            'List of Active Interlock Bypass and Logic Forcing'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -2635,7 +3124,7 @@ with middle:
         if interlock.empty:
 
             st.info(
-                "No interlock is pending for normalization."
+                "No active interlock bypass or logic forcing is pending."
             )
 
         else:
@@ -2647,6 +3136,7 @@ with middle:
                         "Interlock Description",
                         "Bypassed Date",
                         "Days Open",
+                        "Present Status / Action Required",
                     ]
                 ]
                 .copy()
